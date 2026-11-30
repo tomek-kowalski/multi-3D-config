@@ -28,7 +28,7 @@ class Stub_WPDB {
 		$this->pdo = new PDO( 'sqlite:' . $file, null, null, array( PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION ) );
 		$this->pdo->exec( 'PRAGMA busy_timeout = 5000' );
 		$this->pdo->exec( 'CREATE TABLE IF NOT EXISTS wp_options (option_name TEXT PRIMARY KEY, option_value TEXT, expires INTEGER)' );
-		$this->pdo->exec( 'CREATE TABLE IF NOT EXISTS wp_posts (ID INTEGER PRIMARY KEY AUTOINCREMENT, post_type TEXT, post_status TEXT, post_title TEXT)' );
+		$this->pdo->exec( 'CREATE TABLE IF NOT EXISTS wp_posts (ID INTEGER PRIMARY KEY AUTOINCREMENT, post_type TEXT, post_status TEXT, post_title TEXT, post_content TEXT)' );
 		$this->pdo->exec( 'CREATE TABLE IF NOT EXISTS wp_postmeta (post_id INTEGER, meta_key TEXT, meta_value TEXT)' );
 		$this->pdo->exec( 'CREATE TABLE IF NOT EXISTS stub_mail (id INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT, subject TEXT, body TEXT, attachments TEXT)' );
 		$this->pdo->exec( 'CREATE TABLE IF NOT EXISTS stub_orders (id INTEGER PRIMARY KEY AUTOINCREMENT, meta TEXT, lines TEXT)' );
@@ -195,6 +195,14 @@ function register_activation_hook( $file, $callback ) {
 
 function register_deactivation_hook( $file, $callback ) {}
 function register_post_type( $type, $args ) {}
+
+function load_plugin_textdomain( $domain, $deprecated = false, $path = '' ) {
+	return true;
+}
+
+function plugin_basename( $file ) {
+	return basename( dirname( $file ) ) . '/' . basename( $file );
+}
 function add_meta_box( ...$args ) {}
 function wp_next_scheduled( $hook ) {
 	return false;
@@ -241,7 +249,7 @@ function delete_transient( $name ) {
 
 function wp_insert_post( $post, $wp_error = false ) {
 	global $wpdb;
-	$wpdb->insert( 'wp_posts', array( 'post_type' => $post['post_type'], 'post_status' => $post['post_status'], 'post_title' => $post['post_title'] ) );
+	$wpdb->insert( 'wp_posts', array( 'post_type' => $post['post_type'], 'post_status' => $post['post_status'], 'post_title' => $post['post_title'], 'post_content' => $post['post_content'] ?? '' ) );
 	return (int) $wpdb->pdo->lastInsertId();
 }
 
@@ -281,8 +289,30 @@ function wp_delete_post( $post_id, $force = false ) {
 	return true;
 }
 
-/** get_posts(): only the argument shapes the plugin uses (title, or the legacy status/expiry meta query). */
+function get_post_field( $field, $post_id ) {
+	global $wpdb;
+	return (string) $wpdb->get_var( $wpdb->prepare( "SELECT {$field} FROM wp_posts WHERE ID = %d", $post_id ) );
+}
+
+function get_post_status( $post_id ) {
+	return 'publish';
+}
+
+function wp_check_invalid_utf8( $text ) {
+	return $text;
+}
+
+function wc_has_notice( $message, $type = 'success' ) {
+	return in_array( array( $type, $message ), (array) ( WC()->session ? WC()->session->get( 'notices' ) : array() ), true );
+}
+
+/** get_posts(): only the argument shapes the plugin uses (title, a meta key/value, or the legacy status/expiry meta query). */
 function get_posts( $args ) {
+	if ( isset( $args['meta_key'], $args['meta_value'] ) ) {
+		global $wpdb;
+		$ids = $wpdb->get_results( $wpdb->prepare( 'SELECT p.ID FROM wp_posts p JOIN wp_postmeta m ON m.post_id = p.ID WHERE p.post_type = %s AND m.meta_key = %s AND m.meta_value = %s', $args['post_type'], $args['meta_key'], $args['meta_value'] ) );
+		return array_map( fn( $r ) => (int) $r['ID'], $ids );
+	}
 	global $wpdb;
 	$ids = $wpdb->get_results( $wpdb->prepare( 'SELECT ID, post_title FROM wp_posts WHERE post_type = %s', $args['post_type'] ) );
 	$out = array();
@@ -384,7 +414,7 @@ function wp_mail( $to, $subject, $message, $headers = '', $attachments = array()
 	$wpdb->insert(
 		'stub_mail',
 		array(
-			'recipient'   => $to,
+			'recipient'   => is_array( $to ) ? implode( ',', $to ) : $to,
 			'subject'     => $subject,
 			'body'        => $message,
 			'attachments' => json_encode( array_map( fn( $f ) => array( 'name' => basename( $f ), 'size' => filesize( $f ), 'pdf' => 0 === strpos( (string) file_get_contents( $f ), '%PDF-' ) ), (array) $attachments ) ),
@@ -532,12 +562,54 @@ class Stub_WC_Session {
 	}
 }
 
-class Stub_WC_Cart {
+/** Cart lines stored in the session as WooCommerce stores them (cart item data merged into the line). */
+class WC_Cart {}
+
+class Stub_WC_Cart extends WC_Cart {
+	public $cart_contents = array();
+	public function __construct() {
+		$this->cart_contents = (array) WC()->session->get( 'cart' );
+	}
 	public function add_to_cart( $product_id, $quantity = 1, $variation_id = 0, $variation = array(), $data = array() ) {
-		$lines   = (array) WC()->session->get( 'cart' );
-		$lines[] = array( 'product_id' => $product_id, 'quantity' => $quantity, 'variation_id' => $variation_id, 'data' => $data, 'post' => $_POST );
-		WC()->session->set( 'cart', $lines );
-		return 'line-' . count( $lines );
+		$product = wc_get_product( $variation_id ? $variation_id : $product_id );
+		if ( ! $product || ! $product->is_purchasable() || ! empty( $GLOBALS['stub_refuse_add'] ) && in_array( $product->get_sku(), (array) $GLOBALS['stub_refuse_add'], true ) ) {
+			return false;
+		}
+		$key                         = 'line-' . ( count( $this->cart_contents ) + 1 ) . '-' . substr( md5( wp_json_encode( $data ) . $product_id ), 0, 6 );
+		$this->cart_contents[ $key ] = array_merge( $data, array( 'key' => $key, 'product_id' => $product_id, 'variation_id' => $variation_id, 'quantity' => $quantity, 'post' => $_POST ) );
+		$this->set_session();
+		return $key;
+	}
+	public function get_cart() {
+		$out = array();
+		foreach ( $this->cart_contents as $key => $item ) {
+			$out[ $key ] = array_merge( $item, array( 'data' => wc_get_product( $item['variation_id'] ? $item['variation_id'] : $item['product_id'] ) ) );
+		}
+		return $out;
+	}
+	public function get_cart_item_quantities() {
+		$q = array();
+		foreach ( $this->get_cart() as $item ) {
+			if ( $item['data'] ) {
+				$owner       = $item['data']->get_stock_managed_by_id();
+				$q[ $owner ] = ( $q[ $owner ] ?? 0 ) + $item['quantity'];
+			}
+		}
+		return $q;
+	}
+	public function remove_cart_item( $key ) {
+		do_action( 'woocommerce_remove_cart_item', $key, $this );
+		unset( $this->cart_contents[ $key ] );
+		$this->set_session();
+		return true;
+	}
+	public function set_session() {
+		$plain = array();
+		foreach ( $this->cart_contents as $key => $item ) {
+			unset( $item['data'] );
+			$plain[ $key ] = $item;
+		}
+		WC()->session->set( 'cart', $plain );
 	}
 }
 
@@ -561,28 +633,58 @@ function wc_load_cart() {
 	WC()->cart = new Stub_WC_Cart();
 }
 
-class Stub_Product {
+class WC_Product {}
+
+/** A catalog product: `in_stock`, optional `sku`, `stock` (managed quantity), `backorders`, `parent`. */
+class Stub_Product extends WC_Product {
 	public $id;
-	public $purchasable;
-	public function __construct( $id, $purchasable ) {
-		$this->id          = $id;
-		$this->purchasable = $purchasable;
+	public $row;
+	public function __construct( $id, array $row ) {
+		$this->id  = $id;
+		$this->row = $row;
 	}
 	public function is_purchasable() {
-		return $this->purchasable;
+		return ( $this->row['purchasable'] ?? true ) && ( $this->row['in_stock'] ?? true ) || ( $this->row['backorders'] ?? false );
 	}
 	public function is_type( $type ) {
-		return false;
+		return 'variation' === $type && ! empty( $this->row['parent'] );
 	}
 	public function get_id() {
 		return $this->id;
+	}
+	public function get_parent_id() {
+		return (int) ( $this->row['parent'] ?? 0 );
+	}
+	public function get_variation_attributes() {
+		return array();
+	}
+	public function get_sku() {
+		return (string) ( $this->row['sku'] ?? '' );
+	}
+	public function get_name() {
+		return (string) ( $this->row['name'] ?? '' );
+	}
+	public function is_in_stock() {
+		return (bool) ( $this->row['in_stock'] ?? true ) || ! empty( $this->row['backorders'] );
+	}
+	public function managing_stock() {
+		return isset( $this->row['stock'] );
+	}
+	public function get_stock_quantity() {
+		return isset( $this->row['stock'] ) ? (int) $this->row['stock'] : null;
+	}
+	public function get_stock_managed_by_id() {
+		return (int) ( $this->row['stock_owner'] ?? $this->id );
+	}
+	public function backorders_allowed() {
+		return ! empty( $this->row['backorders'] );
 	}
 }
 
 /** Catalog: products from stub_catalog() (price and stock adjustable by the harness). */
 function wc_get_product( $id ) {
 	$catalog = stub_catalog();
-	return isset( $catalog['ids'][ (int) $id ] ) ? new Stub_Product( (int) $id, $catalog['ids'][ (int) $id ]['in_stock'] ) : null;
+	return isset( $catalog['ids'][ (int) $id ] ) ? new Stub_Product( (int) $id, $catalog['ids'][ (int) $id ] ) : null;
 }
 
 function wc_get_product_id_by_sku( $sku ) {
@@ -600,8 +702,16 @@ function stub_catalog() {
 			4000  => array( 'name' => 'ClickBed O', 'price' => 1039000, 'in_stock' => true ),
 			10759 => array( 'name' => 'ClickBed O Classico', 'price' => 1159000, 'in_stock' => true ),
 			4184  => array( 'name' => 'ClickBed O Desk', 'price' => 1299000, 'in_stock' => true ),
+			134   => array( 'name' => 'ClickBed O 140x200 Standard', 'sku' => 'CB-BED-O-140X200-STANDARD', 'price' => 739000, 'in_stock' => true ),
+			166   => array( 'name' => 'Materac 140x200', 'sku' => 'CB-MAT-VS-140X200', 'price' => 240000, 'in_stock' => true ),
+			311   => array( 'name' => 'Uchwyt', 'sku' => 'KC-HANDLE', 'price' => 0, 'in_stock' => true, 'stock' => 6 ),
+			312   => array( 'name' => 'Uchwyt gałka', 'sku' => 'KC-HANDLE-KNOB', 'price' => 400, 'in_stock' => true, 'parent' => 311, 'stock' => 6, 'stock_owner' => 311 ),
 		),
-		'skus' => array(),
+		'skus' => array(
+			'CB-BED-O-140X200-STANDARD' => array( 'id' => 134 ),
+			'CB-MAT-VS-140X200'         => array( 'id' => 166 ),
+			'KC-HANDLE-KNOB'            => array( 'id' => 312 ),
+		),
 	);
 }
 

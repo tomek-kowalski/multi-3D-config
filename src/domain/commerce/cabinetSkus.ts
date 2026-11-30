@@ -104,15 +104,32 @@ const HANDLE_SKU_TOKEN: Readonly<Record<string, string>> = { knob: "KNOB", bar: 
  * occurrence count, each followed by the colour product of its material slot (same quantity), plus
  * handles and handle finishes. Lines are aggregated by (SKU, note) and sorted for stable output.
  */
+/** Price groups of the cabinet's configuration elements (see WooLineItem.group). */
+const PART_GROUP: Readonly<Partial<Record<PanelType, string>>> = {
+  "left-side": "carcass",
+  "right-side": "carcass",
+  top: "carcass",
+  bottom: "carcass",
+  "back-panel": "backPanel",
+  plinth: "plinth",
+  shelf: "shelves",
+  divider: "dividers",
+  door: "doors",
+  "drawer-front": "drawers",
+  "drawer-side": "drawers",
+  "drawer-back": "drawers",
+  "drawer-bottom": "drawers",
+};
+
 export function cabinetOrderItems(configuration: CabinetConfiguration): Result<readonly WooLineItem[]> {
   const { panels, hardware } = buildFurniture(configuration);
   const issues: Issue[] = [];
-  const lines = new Map<string, { sku: string; quantity: number; note?: string }>();
-  const add = (sku: string, quantity: number, note?: string) => {
+  const lines = new Map<string, { sku: string; quantity: number; note?: string; group: string }>();
+  const add = (sku: string, quantity: number, group: string, note?: string) => {
     const key = `${sku}|${note ?? ""}`;
     const line = lines.get(key);
     if (line) line.quantity += quantity;
-    else lines.set(key, { sku, quantity, ...(note ? { note } : {}) });
+    else lines.set(key, { sku, quantity, ...(note ? { note } : {}), group });
   };
 
   const compartments = new Map(calculateCompartmentBounds(configuration).map((c) => [c.id, c.bounds]));
@@ -155,16 +172,17 @@ export function cabinetOrderItems(configuration: CabinetConfiguration): Result<r
       if (tokens.length !== product.axes.length) continue;
       sku = variationSku(product.sku, tokens);
     }
-    add(sku, quantity);
-    add(colorSku(part.materialId), quantity, sku);
+    add(sku, quantity, PART_GROUP[part.type] ?? "carcass");
+    // The finish of the part is priced with its material slot (e.g. "material.doorFront").
+    add(colorSku(part.materialId), quantity, `material.${part.materialSlot}`, sku);
   }
 
   for (const handle of hardware) {
     const token = HANDLE_SKU_TOKEN[handle.type];
     if (!token) continue;
     const sku = `KC-HANDLE-${token}`;
-    add(sku, 1);
-    add(handleFinishSku(handle.finish), 1, sku);
+    add(sku, 1, "handles");
+    add(handleFinishSku(handle.finish), 1, "handles", sku);
   }
 
   if (issues.length > 0) return fail(...issues);

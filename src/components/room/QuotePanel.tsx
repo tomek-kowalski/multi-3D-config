@@ -22,7 +22,8 @@ import {
   type RenderingCount,
   type StoredQuotation,
 } from "@/services/quotation";
-import { fetchShopPrices, shopUrl } from "@/services/woocommerce";
+import { priceLookupFromEvaluation } from "@/services/shop";
+import { usePricingStore } from "@/store/usePricingStore";
 import { useArrangementStore } from "@/store/useArrangementStore";
 import { buttonClass, IssueList, primaryButtonClass, Segmented } from "@/components/ui/fields";
 
@@ -36,11 +37,17 @@ export function useQuotationDeps(): () => QuotationDeps {
   const t = useT();
   const locale = useLocaleStore((s) => s.locale);
   return () => {
-    const shop = shopUrl();
     const bcp47 = locale === "pl" ? "pl-PL" : "en-GB";
     return {
       arrangement: useArrangementStore.getState().arrangement,
-      fetchPrices: shop ? (ids, skus) => fetchShopPrices(ids, skus, bcp47) : null,
+      // Current WooCommerce prices through the configurator's server (no shop configured: unpriced PDF).
+      // The same pricing state as the live price and the order summary, read fresh for the quotation.
+      fetchPrices: async (arrangement) => {
+        const evaluation = await usePricingStore.getState().refresh(arrangement, { fresh: true });
+        if (evaluation && evaluation.decision !== "unknown") return priceLookupFromEvaluation(evaluation);
+        if (usePricingStore.getState().status === "no-shop") return { bySku: new Map() };
+        throw new Error("prices unavailable");
+      },
       capture: (() => {
         const renderer = getPhotoRenderer();
         return renderer ? quoteCapture(renderer) : null;

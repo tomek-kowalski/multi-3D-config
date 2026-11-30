@@ -21,11 +21,12 @@ function arrangement(): Arrangement {
 
 const PLN = (amount: number, name?: string) => ({ amount, currency: "PLN", ...(name ? { name } : {}) });
 
-/** WooCommerce prices for the default cabinet lines and ClickBed O (product 4000). */
+/** WooCommerce prices for the default cabinet lines and ClickBed O 140×200 Standard with mattress. */
 function prices(overrides: Partial<{ bed: number; side: number }> = {}): PriceLookup {
   return {
-    byId: new Map([[4000, PLN(overrides.bed ?? 10390, "ClickBed O")]]),
     bySku: new Map([
+      ["CB-BED-O-140X200-STANDARD", PLN(overrides.bed ?? 7390, "ClickBed O 140x200 Standard")],
+      ["CB-MAT-VS-140X200", PLN(2400)],
       ["KC-SIDE-T16-18-H1201-2000-W300-800", PLN(overrides.side ?? 120)],
       ["KC-TOP-BOTTOM-T16-18-W300-800-D401-600", PLN(80)],
       ["KC-COLOR-NATURAL-OAK", PLN(15)],
@@ -52,15 +53,16 @@ describe("quotation", () => {
     const quote = unwrap(buildQuote(arrangement(), prices(), at));
     // Cabinet: 2 sides × 120 + 2 top/bottom × 80 + 4 colour lines × 15.
     expect(quote.modules[0].price).toBe(2 * 120 + 2 * 80 + 4 * 15);
-    expect(quote.modules[1].price).toBe(10390);
-    expect(quote.total).toBe(2 * 460 + 10390);
+    expect(quote.modules[1].price).toBe(7390 + 2400);
+    expect(quote.total).toBe(2 * 460 + 7390 + 2400);
     expect(quote.currency).toBe("PLN");
-    expect(quote.modules[1]).toMatchObject({ optionsPricedInCart: true });
-    expect(quote.modules[0].optionsPricedInCart).toBe(false);
+    expect(quote.optionsPricedInCart).toBe(false);
   });
 
   it("never guesses a missing price", () => {
-    const missing: PriceLookup = { byId: new Map(), bySku: prices().bySku };
+    const bySku = new Map(prices().bySku);
+    bySku.delete("CB-MAT-VS-140X200");
+    const missing: PriceLookup = { bySku };
     const quote = unwrap(buildQuote(arrangement(), missing, at));
     expect(quote.modules[1].price).toBeNull();
     expect(quote.total).toBeNull();
@@ -71,7 +73,7 @@ describe("quotation", () => {
     const invalid = buildQuote(arrangement(), prices({ side: -5 }), at);
     expect(invalid.ok).toBe(false);
     if (!invalid.ok) expect(invalid.issues[0]).toMatchObject({ code: "quote_invalid_price", params: { reference: "KC-SIDE-T16-18-H1201-2000-W300-800" } });
-    const mixed: PriceLookup = { byId: new Map([[4000, { amount: 2000, currency: "EUR" }]]), bySku: prices().bySku };
+    const mixed: PriceLookup = { bySku: new Map([...prices().bySku, ["CB-MAT-VS-140X200", { amount: 2000, currency: "EUR" }]]) };
     expect(buildQuote(arrangement(), mixed, at)).toMatchObject({ ok: false, issues: [{ code: "quote_mixed_currency" }] });
   });
 

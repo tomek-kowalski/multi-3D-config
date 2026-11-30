@@ -6,7 +6,7 @@ import { ConfirmDialog } from "@/components/configurator/ConfirmDialog";
 import { formatIssue, useLocaleStore, useT } from "@/i18n";
 import { browserBff } from "@/services/bff";
 import { applySnapshot, checkAvailability, openShareLink, startNewConfiguration, tokenFromPath, type AvailabilityCheck, type OpenedShare } from "@/services/sharing";
-import { fetchShopPrices, shopUrl } from "@/services/woocommerce";
+import { evaluateArrangement } from "@/services/shop";
 import { useArrangementStore } from "@/store/useArrangementStore";
 import { buttonClass, primaryButtonClass } from "@/components/ui/fields";
 
@@ -42,15 +42,13 @@ export function SharedLinkLoader() {
   const apply = (opened: OpenedShare) => {
     applySnapshot(opened.snapshot);
     useArrangementStore.getState().setNotice([{ code: "shared_loaded" }]);
-    if (!shopUrl()) {
-      setState({ kind: "idle" });
-      return;
-    }
     setState({ kind: "prices", check: null });
-    const bcp47 = useLocaleStore.getState().locale === "pl" ? "pl-PL" : "en-GB";
-    void checkAvailability(opened.snapshot.arrangement, (ids, skus) => fetchShopPrices(ids, skus, bcp47)).then((check) =>
-      setState((s) => (s.kind === "prices" ? { kind: "prices", check } : s)),
-    );
+    void checkAvailability(opened.snapshot.arrangement, async (arrangement) => {
+      const answer = await evaluateArrangement(arrangement, { fresh: true });
+      if (answer.ok) return answer.value;
+      if (answer.code === "shop_not_configured") return "no-shop" as const;
+      return null;
+    }).then((check) => setState((s) => (s.kind === "prices" ? (check === "no-shop" ? { kind: "idle" } : { kind: "prices", check }) : s)));
   };
 
   useEffect(() => {

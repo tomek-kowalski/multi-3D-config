@@ -7,10 +7,9 @@ import type { WooLineItem } from "./types";
 
 /**
  * A customer quotation: always the complete arrangement, priced only with prices WooCommerce reported
- * (Store API). There is no pricing logic here — a line WooCommerce did not price stays unpriced and
- * the quotation says so. Configured product options (decor categories, mattress, add-ons) are priced
- * by the shop's product-options plugin in the cart; the quotation shows the product's base price for
- * them and flags it (`optionsPricedInCart`).
+ * for each SKU (through the configurator's server). There is no pricing logic here — a line WooCommerce
+ * did not price stays unpriced and the quotation says so. `optionsPricedInCart` is kept for documents
+ * stored before every option became its own SKU; it is always false now.
  */
 export const QUOTE_FORMAT = "multi3d-quote";
 export const QUOTE_SCHEMA_VERSION = 1;
@@ -24,7 +23,6 @@ export interface ShopPriceInfo {
 }
 
 export interface PriceLookup {
-  readonly byId: ReadonlyMap<number, ShopPriceInfo>;
   readonly bySku: ReadonlyMap<string, ShopPriceInfo>;
 }
 
@@ -75,7 +73,7 @@ export function quoteNumber(date: Date, random: () => number = Math.random): str
 }
 
 function priceOf(item: WooLineItem, prices: PriceLookup): ShopPriceInfo | undefined {
-  return item.kind === "product-options" ? prices.byId.get(item.productId) : prices.bySku.get(item.sku);
+  return prices.bySku.get(item.sku);
 }
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -95,17 +93,17 @@ export function buildQuote(
     const lines: QuoteLine[] = m.items.map((item) => {
       const info = priceOf(item, prices);
       if (info && (!Number.isFinite(info.amount) || info.amount < 0)) {
-        issues.push({ code: "quote_invalid_price", params: { reference: item.kind === "sku" ? item.sku : String(item.productId) } });
+        issues.push({ code: "quote_invalid_price", params: { reference: item.sku } });
       }
       const unitPrice = info && Number.isFinite(info.amount) && info.amount >= 0 ? info.amount : null;
       if (info && unitPrice !== null) currencies.add(info.currency);
       price = price === null || unitPrice === null ? null : round2(price + unitPrice * item.quantity);
       return {
-        reference: item.kind === "sku" ? item.sku : `#${item.productId}`,
+        reference: item.sku,
         name: info?.name ?? null,
         quantity: item.quantity,
         unitPrice,
-        ...(item.kind === "sku" && item.note ? { note: item.note } : {}),
+        ...(item.note ? { note: item.note } : {}),
       };
     });
     return {
@@ -116,7 +114,7 @@ export function buildQuote(
       summary: m.summary,
       lines,
       price,
-      optionsPricedInCart: m.items.some((i) => i.kind === "product-options"),
+      optionsPricedInCart: false,
     };
   });
   if (currencies.size > 1) issues.push({ code: "quote_mixed_currency", params: { currencies: [...currencies].join(", ") } });

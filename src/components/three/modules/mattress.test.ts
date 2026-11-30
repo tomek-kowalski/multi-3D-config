@@ -5,7 +5,8 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it } from "vitest";
 import { addModule, updateModuleConfiguration } from "@/domain/arrangement/operations";
 import type { Arrangement } from "@/domain/arrangement/types";
-import { bedFormFields, validateBed, type BedConfiguration } from "@/domain/beds/bedType";
+import { BED_TYPES, validateBed, type BedConfiguration } from "@/domain/beds/bedType";
+import { bedOrderItems } from "@/domain/beds/bedSkus";
 import { getBedModel, getBedOptions, offersMattress, type BedProductOptions } from "@/domain/beds/catalog";
 import { buildOrder } from "@/domain/commerce/order";
 import { getFurnitureType } from "@/domain/modules/registry";
@@ -96,9 +97,9 @@ describe("products without a mattress option", () => {
     const config = defaultBed("clickbed-o");
     expect(validateBed(withoutMattress, config)).toEqual([]);
     expect(validateBed(withoutMattress, { ...config, mattress: true, firmness: "H3" }).map((i) => i.code)).toContain("bed.mattress_not_offered");
-    const fields = unwrap(bedFormFields(withoutMattress, config));
-    expect(Object.keys(fields).some((f) => Object.values(real.sizes).some((s) => s.mattressField === f))).toBe(false);
-    expect(fields[real.firmness!.field]).toBeUndefined();
+    const items = unwrap(bedOrderItems("clickbed-o", withoutMattress, config));
+    expect(items.some((i) => i.sku.startsWith("CB-MAT-"))).toBe(false);
+    expect(BED_TYPES.length).toBeGreaterThan(0);
   });
 });
 
@@ -109,12 +110,7 @@ describe("mattress in saved configurations and orders", () => {
     const config = a.modules[0].configuration as BedConfiguration;
     return unwrap(updateModuleConfiguration(a, "module-1", mattress ? { ...config, mattress: true, firmness: "H3" } : config)).arrangement;
   }
-  const options = getBedOptions(4000);
-  const mattressField = options.sizes.find((s) => s.key === "140x200")!.mattressField!;
-  const orderFields = (a: Arrangement) => {
-    const item = unwrap(buildOrder(a)).modules[0].items[0];
-    return item.kind === "product-options" ? item.fields : {};
-  };
+  const orderSkus = (a: Arrangement) => unwrap(buildOrder(a)).modules[0].items.map((i) => i.sku);
 
   it("restores the selected and the unselected state exactly", () => {
     for (const mattress of [true, false]) {
@@ -123,19 +119,14 @@ describe("mattress in saved configurations and orders", () => {
     }
   });
 
-  it("asks the shop for the mattress only when it is selected, and drops it again on deselection", () => {
-    const without = orderFields(bedWith(false));
-    expect(without[mattressField]).toBe(options.mattress!.values.nie); // the shop's own "no" (no price)
-    expect(without[options.firmness!.field]).toBeUndefined();
-    const withMattress = orderFields(bedWith(true));
-    expect(withMattress[mattressField]).toBe(options.mattress!.values.tak);
-    expect(withMattress[options.firmness!.field]).toBe("H3_0");
-    // Deselecting removes the mattress and its firmness from the order data.
+  it("orders the mattress SKU only when it is selected, and drops it again on deselection", () => {
+    const without = orderSkus(bedWith(false));
+    expect(without).toEqual(["CB-BED-O-140X200-STANDARD"]);
     const selected = bedWith(true);
+    expect(orderSkus(selected)).toEqual(["CB-BED-O-140X200-STANDARD", "CB-MAT-VS-140X200"]);
+    expect(unwrap(buildOrder(selected)).modules[0].items[1]).toMatchObject({ quantity: 1, note: "H3" });
     const config = selected.modules[0].configuration as BedConfiguration;
     const deselected = unwrap(updateModuleConfiguration(selected, "module-1", { ...config, mattress: false, firmness: null })).arrangement;
-    expect(orderFields(deselected)).toEqual(without);
-    // No separate mattress product is ever added: one line per bed.
-    expect(unwrap(buildOrder(selected)).modules[0].items).toHaveLength(1);
+    expect(orderSkus(deselected)).toEqual(without);
   });
 });

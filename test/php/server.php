@@ -75,7 +75,7 @@ switch ( $_GET['harness'] ?? '' ) {
 		harness_json(
 			array(
 				'session'  => WC()->session->id,
-				'lines'    => array_map( fn( $l ) => array( 'product_id' => $l['product_id'], 'module_id' => $l['data']['multi3d']['module_id'] ?? null ), (array) WC()->session->get( 'cart' ) ),
+				'lines'    => array_map( fn( $l ) => array( 'product_id' => $l['product_id'], 'module_id' => $l['multi3d']['module_id'] ?? null ), (array) WC()->session->get( 'cart' ) ),
 				'quote_id' => WC()->session->get( 'multi3d_quote_id' ),
 				'notices'  => WC()->session->get( 'notices' ),
 				'has_arrangement' => is_string( WC()->session->get( MULTI3D_SESSION_KEY ) ),

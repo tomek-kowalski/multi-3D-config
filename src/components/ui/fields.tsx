@@ -186,18 +186,24 @@ export function SelectField<V extends string>({
   value,
   options,
   onChange,
+  aside,
 }: {
   label: string;
   value: V;
   options: readonly { value: V; label: string }[];
   onChange: (value: V) => void;
+  /** Shown at the end of the label row (e.g. the selected element's price). */
+  aside?: ReactNode;
 }) {
   const id = useId();
   return (
     <div className="space-y-1.5">
-      <label htmlFor={id} className="text-sm font-medium text-stone-800">
-        {label}
-      </label>
+      <div className="flex items-baseline justify-between gap-3">
+        <label htmlFor={id} className="text-sm font-medium text-stone-800">
+          {label}
+        </label>
+        {aside}
+      </div>
       <select
         id={id}
         value={value}
@@ -220,15 +226,21 @@ export function Segmented<V extends string>({
   value,
   options,
   onChange,
+  aside,
 }: {
   label: string;
   value: V;
   options: readonly { value: V; label: string }[];
   onChange: (value: V) => void;
+  /** Shown at the end of the label row (e.g. the selected element's price). */
+  aside?: ReactNode;
 }) {
   return (
     <fieldset className="space-y-1.5">
-      <legend className="text-sm font-medium text-stone-800">{label}</legend>
+      <legend className="flex w-full items-baseline justify-between gap-3 text-sm font-medium text-stone-800">
+        <span>{label}</span>
+        {aside}
+      </legend>
       <div className="flex flex-wrap gap-1 rounded-lg bg-stone-100 p-1">
         {options.map((o) => (
           <button

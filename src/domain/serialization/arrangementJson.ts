@@ -13,7 +13,11 @@ import { normalizeRotation } from "../spatial/geometry";
  *
  * - v1: `{ format, schemaVersion: 1, room, modules: [{ id, typeId, productReference, placement, state, configuration }] }`.
  *   `productReference` is informational (derived from the configuration) and ignored on import.
+ *   Optional `productSku`: the WooCommerce main product (commercial identity) the module was configured
+ *   as; written only when set, so documents without it stay byte-identical.
  */
+/** SKUs: WooCommerce allows any text; the configurator accepts a conservative, URL- and log-safe subset. */
+export const PRODUCT_SKU_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 export const ARRANGEMENT_FORMAT = "multi3d-arrangement";
 export const ARRANGEMENT_SCHEMA_VERSION = 1;
 
@@ -28,6 +32,7 @@ export interface ArrangementDocument {
     readonly placement: ModuleInstance["placement"];
     readonly state: string;
     readonly configuration: unknown;
+    readonly productSku?: string;
   }[];
 }
 
@@ -55,6 +60,7 @@ export function toArrangementDocument(arrangement: Arrangement): ArrangementDocu
         placement: { ...m.placement },
         state: m.state,
         configuration: type.serialize(m.configuration),
+        ...(m.productSku ? { productSku: m.productSku } : {}),
       };
     }),
   };
@@ -170,6 +176,10 @@ export function parseArrangementDocument(data: unknown): Result<Arrangement> {
       issues.push({ code: "invalid_document", path: `${path}.placement` });
       continue;
     }
+    if (m.productSku !== undefined && (typeof m.productSku !== "string" || !PRODUCT_SKU_PATTERN.test(m.productSku))) {
+      issues.push({ code: "invalid_document", path: `${path}.productSku` });
+      continue;
+    }
     if (!type.states(configuration.value).includes(m.state)) {
       issues.push({ code: "unknown_state", path: `${path}.state`, params: { state: m.state } });
       continue;
@@ -180,6 +190,7 @@ export function parseArrangementDocument(data: unknown): Result<Arrangement> {
       configuration: configuration.value,
       placement: { x: p.x as number, y: p.y as number, z: p.z as number, rotationDeg: normalizeRotation(p.rotationDeg as number) },
       state: m.state,
+      ...(typeof m.productSku === "string" ? { productSku: m.productSku } : {}),
     });
   }
   return issues.length > 0 ? fail(...issues) : ok({ room, modules });

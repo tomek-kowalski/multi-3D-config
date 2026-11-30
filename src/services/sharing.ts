@@ -9,7 +9,7 @@ import { useArrangementStore } from "@/store/useArrangementStore";
 import { usePreviewStore } from "@/store/usePreviewStore";
 import { answerCode, bffRequest, type BffClient } from "./bff";
 import { clearQuotationCache } from "./quotation";
-import type { ShopPrice } from "./woocommerce";
+import type { ArrangementEvaluation } from "@/domain/commerce/availability";
 
 /**
  * Sharing a configuration ("Udostępnij konfigurację") and opening a shared one (/c/{token}).
@@ -140,37 +140,25 @@ export type AvailabilityCheck =
  */
 export async function checkAvailability(
   arrangement: Arrangement,
-  fetchPrices: (ids: number[], skus: string[]) => Promise<{ byId: ReadonlyMap<number, ShopPrice>; bySku: ReadonlyMap<string, ShopPrice> }>,
-): Promise<AvailabilityCheck> {
+  evaluate: (arrangement: Arrangement) => Promise<ArrangementEvaluation | null | "no-shop">,
+): Promise<AvailabilityCheck | "no-shop"> {
   const order = buildOrder(arrangement);
   if (!order.ok) return { status: "ok", total: null, currency: null, unavailable: order.issues.map((i) => String(i.params?.id ?? i.code)) };
-  const ids = new Set<number>();
-  const skus = new Set<string>();
-  for (const m of order.value.modules)
-    for (const item of m.items) {
-      if (item.kind === "product-options") ids.add(item.productId);
-      else skus.add(item.sku);
-    }
-  let prices: Awaited<ReturnType<typeof fetchPrices>>;
+  let evaluation: ArrangementEvaluation | null | "no-shop";
   try {
-    prices = await fetchPrices([...ids], [...skus]);
+    evaluation = await evaluate(arrangement);
   } catch {
     return { status: "error" };
   }
+  if (evaluation === "no-shop") return "no-shop";
+  if (!evaluation || evaluation.decision === "unknown") return { status: "error" };
   const unavailable = new Set<string>();
-  let total: number | null = 0;
-  let currency: string | null = null;
-  for (const m of order.value.modules)
-    for (const item of m.items) {
-      const reference = item.kind === "product-options" ? `#${item.productId}` : item.sku;
-      const price = item.kind === "product-options" ? prices.byId.get(item.productId) : prices.bySku.get(item.sku);
-      if (!price || !price.inStock) {
-        unavailable.add(reference);
-        total = null;
-        continue;
-      }
-      currency = price.currency;
-      if (total !== null) total = Math.round((total + price.amount * item.quantity) * 100) / 100;
-    }
-  return { status: "ok", total: unavailable.size === 0 ? total : null, currency, unavailable: [...unavailable] };
+  for (const m of evaluation.modules)
+    for (const line of m.lines) if (line.availability !== "available" && line.availability !== "backorder") unavailable.add(line.sku);
+  return {
+    status: "ok",
+    total: unavailable.size === 0 && evaluation.totalMinor !== null ? evaluation.totalMinor / 100 : null,
+    currency: evaluation.currency,
+    unavailable: [...unavailable],
+  };
 }

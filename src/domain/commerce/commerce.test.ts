@@ -40,10 +40,10 @@ describe("cabinet order lines", () => {
   it("orders the default cabinet as side and top/bottom pairs with their colour products", () => {
     const items = unwrap(cabinetOrderItems(DEFAULT_CABINET));
     expect(items).toEqual([
-      { kind: "sku", sku: "KC-COLOR-NATURAL-OAK", quantity: 2, note: "KC-SIDE-T16-18-H1201-2000-W300-800" },
-      { kind: "sku", sku: "KC-COLOR-NATURAL-OAK", quantity: 2, note: "KC-TOP-BOTTOM-T16-18-W300-800-D401-600" },
-      { kind: "sku", sku: "KC-SIDE-T16-18-H1201-2000-W300-800", quantity: 2 },
-      { kind: "sku", sku: "KC-TOP-BOTTOM-T16-18-W300-800-D401-600", quantity: 2 },
+      { kind: "sku", sku: "KC-COLOR-NATURAL-OAK", quantity: 2, note: "KC-SIDE-T16-18-H1201-2000-W300-800", group: "material.body" },
+      { kind: "sku", sku: "KC-COLOR-NATURAL-OAK", quantity: 2, note: "KC-TOP-BOTTOM-T16-18-W300-800-D401-600", group: "material.body" },
+      { kind: "sku", sku: "KC-SIDE-T16-18-H1201-2000-W300-800", quantity: 2, group: "carcass" },
+      { kind: "sku", sku: "KC-TOP-BOTTOM-T16-18-W300-800-D401-600", quantity: 2, group: "carcass" },
     ]);
   });
 
@@ -89,19 +89,18 @@ describe("cabinet order lines", () => {
 });
 
 describe("product mapping", () => {
-  it("maps every furniture type to its WooCommerce product", () => {
+  it("maps every furniture type to WooCommerce simple products by SKU", () => {
     const ref = (id: string) => getFurnitureType(id).productReference(getFurnitureType(id).createDefault());
-    expect(ref("clickbed-o")).toEqual({ kind: "product", productId: 4000, url: "https://clickbed.pl/nowoczesny-polkotapczan-clickbed-o/" });
-    expect(ref("clickbed-o-classico")).toMatchObject({ kind: "product", productId: 10759 });
-    expect(ref("clickbed-o-desk")).toMatchObject({ kind: "product", productId: 4184 });
+    expect(ref("clickbed-o")).toEqual({ kind: "sku-bundle", skus: ["CB-BED-O-140X200-STANDARD"] });
+    expect(ref("clickbed-o-classico")).toEqual({ kind: "sku-bundle", skus: ["CB-BED-O-CLASSICO-140X200-STANDARD"] });
+    expect(ref("clickbed-o-desk")).toEqual({ kind: "sku-bundle", skus: ["CB-BED-O-DESK-140X200-STANDARD"] });
     expect(ref("cabinet")).toMatchObject({ kind: "sku-bundle" });
   });
 
-  it("leaves the shop's terms checkbox to the customer", () => {
+  it("asks the customer to confirm the delivery terms before ordering a bed", () => {
     const type = getFurnitureType("clickbed-o-desk");
-    const [item] = unwrap(type.orderItems(type.createDefault()));
-    expect(item).toMatchObject({ kind: "product-options", productId: 4184, quantity: 1, termsField: "tmcp_checkbox_21_0" });
-    if (item.kind === "product-options") expect(Object.keys(item.fields)).not.toContain("tmcp_checkbox_21_0");
+    expect(type.confirmations?.(type.createDefault())).toEqual([{ id: "terms", label: expect.stringContaining("regulaminem") }]);
+    expect(getFurnitureType("cabinet").confirmations).toBeUndefined();
   });
 });
 
@@ -126,8 +125,7 @@ describe("order serialization", () => {
       ["module-3", "clickbed-o-classico"],
     ]);
     const bed = order.modules[2];
-    expect(bed.items).toHaveLength(1);
-    expect(bed.items[0]).toMatchObject({ kind: "product-options", productId: 10759 });
+    expect(bed.items.map((i) => i.sku)).toEqual(["CB-BED-O-CLASSICO-140X200-STANDARD", "CB-MAT-VS-140X200", "CB-OPEN-REMOTE", "CB-LIGHT-LED"]);
     expect(bed.dimensions.width).toBeGreaterThan(2000);
     expect(bed.placement).toEqual(sampleArrangement().modules[2].placement);
     expect(JSON.parse(JSON.stringify(order))).toEqual(order); // JSON-safe
@@ -151,7 +149,7 @@ describe("order serialization", () => {
 
   it("detects a tampered order whose lines no longer follow from the configuration", () => {
     const stored = JSON.parse(JSON.stringify(unwrap(buildOrder(sampleArrangement()))));
-    stored.modules[2].items[0].fields.tmcp_select_0 = "180 x 200_2";
+    stored.modules[2].items[0].sku = "CB-BED-O-CLASSICO-180X200-STANDARD";
     expect(reconstructOrder(stored)).toMatchObject({ ok: false, issues: [{ code: "order_items_mismatch" }] });
   });
 

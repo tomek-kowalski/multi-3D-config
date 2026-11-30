@@ -29,7 +29,7 @@ describe("arrangement JSON", () => {
     expect(doc.format).toBe("multi3d-arrangement");
     expect(doc.modules[0].configuration.schemaVersion).toBe(5); // cabinet document v5
     expect(doc.modules[1].configuration.schemaVersion).toBe(1); // bed configuration v1
-    expect(doc.modules[1].productReference).toMatchObject({ productId: 4184 });
+    expect(doc.modules[1].productReference).toEqual({ kind: "sku-bundle", skus: ["CB-BED-O-DESK-140X200-STANDARD"] });
   });
 
   it("rejects broken files without guessing", () => {

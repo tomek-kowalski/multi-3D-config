@@ -1,7 +1,7 @@
-import type { WooLineItem } from "../commerce/types";
 import type { FurnitureTypeDefinition } from "../modules/types";
 import { fail, ok, type Issue, type Result } from "../shared/issues";
 import { computeBedVolumes, BED_STATES, type BedVolumes } from "./bedGeometry";
+import { bedOrderItems } from "./bedSkus";
 import { BED_PRODUCTS, findDecor, getBedModel, getBedOptions, offersMattress, type BedAddon, type BedProductOptions } from "./catalog";
 import { BED_SPECS, displaySpec } from "./specs";
 
@@ -72,33 +72,6 @@ export function validateBed(options: BedProductOptions, c: BedConfiguration): Is
   return issues;
 }
 
-/**
- * The shop form for this configuration: every required field of the product page, with the exact
- * values that page would post. The terms checkbox is left to the customer (see WooLineItem).
- */
-export function bedFormFields(options: BedProductOptions, c: BedConfiguration): Result<Record<string, string>> {
-  const issues = validateBed(options, c);
-  if (issues.length > 0) return fail(...issues);
-  const size = options.sizes.find((s) => s.key === c.size)!;
-  const category = options.categories.find((cat) => cat.id === c.decorCategory)!;
-  const front = findDecor(options, c.decorCategory, c.frontDecor)!;
-  const body = findDecor(options, c.decorCategory, c.bodyDecor)!;
-  const fields: Record<string, string> = {
-    [options.sizeField]: size.value,
-    [size.categoryField]: category.value,
-    [category.frontField]: front.frontValue,
-    [category.bodyField]: body.bodyValue,
-  };
-  // The mattress is sent only as the shop's own mattress field ("Nie" unless explicitly selected), and
-  // the firmness only with a selected mattress; nothing is sent for products without a mattress option.
-  if (offersMattress(options)) {
-    fields[size.mattressField!] = c.mattress ? options.mattress!.values.tak : options.mattress!.values.nie;
-    if (c.mattress) fields[options.firmness!.field] = options.firmness!.values.find((v) => v.label === c.firmness)!.value;
-  }
-  for (const addon of options.addons) fields[addon.field] = c.addons[addon.id] ? addon.values.tak : addon.values.nie;
-  return ok(fields);
-}
-
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -154,20 +127,16 @@ export function createBedType(product: (typeof BED_PRODUCTS)[number]): Furniture
     validate: (c) => validateBed(options, c),
     serialize: (c) => ({ schemaVersion: BED_CONFIGURATION_VERSION, bed: { ...c, addons: { ...c.addons } } }),
     parse: (data) => parseBed(options, data),
-    productReference: () => ({ kind: "product", productId: product.productId, url: options.url }),
-    orderItems: (c) => {
-      const fields = bedFormFields(options, c);
-      if (!fields.ok) return fields;
-      const item: WooLineItem = {
-        kind: "product-options",
-        productId: product.productId,
-        quantity: 1,
-        fields: fields.value,
-        termsField: options.termsField,
-        termsValue: options.termsValue,
-      };
-      return ok([item]);
+    productReference: (c) => {
+      const items = bedOrderItems(product.typeId, options, c);
+      return { kind: "sku-bundle", skus: items.ok ? items.value.map((i) => i.sku) : [] };
     },
+    orderItems: (c) => {
+      const issues = validateBed(options, c);
+      if (issues.length > 0) return fail(...issues);
+      return bedOrderItems(product.typeId, options, c);
+    },
+    confirmations: () => [{ id: "terms", label: options.termsLabel }],
     summary: (c) => {
       const spec = BED_SPECS[product.typeId][c.size];
       const front = findDecor(options, c.decorCategory, c.frontDecor);

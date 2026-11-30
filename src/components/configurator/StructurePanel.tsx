@@ -29,6 +29,7 @@ import { useT, type Translate } from "@/i18n";
 import { useCabinetText, type CabinetMessage } from "@/i18n/cabinet";
 import { canStep, StepButton, stepValue } from "@/components/ui/stepper";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { ItemPriceRow } from "@/components/room/ItemPrice";
 import { CheckIcon, ErrorList, SectionHeading } from "./SectionHeading";
 
 interface SplitLabels {
@@ -185,6 +186,9 @@ export function StructurePanel() {
           {t("cab.compartmentsCount", { count: leafCount, max: CONSTRUCTION_LIMITS.maxLeafCompartments })}
         </span>
       </div>
+
+      <ItemPriceRow label={t("price.item.shelves")} group="shelves" />
+      <ItemPriceRow label={t("price.item.dividers")} group="dividers" />
 
       <ul aria-label={t("cab.compartments")} className="max-h-56 overflow-y-auto rounded-lg border border-stone-200 p-1">
         <TreeItem node={tree} markers={markers} rootId={tree.id} layouts={layouts} selectedId={selectedId} onSelect={select} />

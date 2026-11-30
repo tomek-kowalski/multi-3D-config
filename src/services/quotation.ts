@@ -60,8 +60,8 @@ export interface QuotationDeps {
   readonly arrangement: Arrangement;
   /** The live arrangement: the renderings must show exactly `arrangement`. */
   readonly current?: () => Arrangement;
-  /** Store API prices (fetchShopPrices); null when no shop is configured. */
-  readonly fetchPrices: ((productIds: number[], skus: string[]) => Promise<PriceLookup>) | null;
+  /** Current WooCommerce prices of the arrangement (through the configurator's server); null without a shop. */
+  readonly fetchPrices: ((arrangement: Arrangement) => Promise<PriceLookup>) | null;
   readonly capture: ((count: RenderingCount, options?: CaptureOptions) => Promise<QuoteRendering[]>) | null;
   readonly captureOptions?: CaptureOptions;
   readonly loadFonts: () => Promise<PdfFonts>;
@@ -112,17 +112,10 @@ async function priceAndRender(count: RenderingCount, deps: QuotationDeps): Promi
   if (!order.ok) return order;
 
   // 2. Prices from WooCommerce (or none when no shop is configured: the PDF says so).
-  let prices: PriceLookup = { byId: new Map(), bySku: new Map() };
+  let prices: PriceLookup = { bySku: new Map() };
   if (deps.fetchPrices) {
-    const ids = new Set<number>();
-    const skus = new Set<string>();
-    for (const m of order.value.modules)
-      for (const item of m.items) {
-        if (item.kind === "product-options") ids.add(item.productId);
-        else skus.add(item.sku);
-      }
     try {
-      prices = await deps.fetchPrices([...ids], [...skus]);
+      prices = await deps.fetchPrices(deps.arrangement);
     } catch {
       return fail({ code: "quote_prices_unavailable" });
     }

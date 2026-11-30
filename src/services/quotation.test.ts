@@ -61,7 +61,7 @@ function arrangement(): Arrangement {
 
 function deps(overrides: Partial<QuotationDeps> = {}) {
   const capture = vi.fn(async (count: number) => Array.from({ length: count }, (_, i) => rendering(i)));
-  const fetchPrices = vi.fn(async (): Promise<PriceLookup> => ({ byId: new Map([[4000, { amount: 10390, currency: "PLN" }]]), bySku: new Map() }));
+  const fetchPrices = vi.fn(async (): Promise<PriceLookup> => ({ bySku: new Map([["CB-BED-O-140X200-STANDARD", { amount: 7390, currency: "PLN" }]]) }));
   const base: QuotationDeps = {
     arrangement: arrangement(),
     fetchPrices,
@@ -88,7 +88,7 @@ describe("quotation pipeline", () => {
     const result = await prepareQuotation(2, d);
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
     expect(result.value.quote.modules).toHaveLength(3);
-    expect(fetchPrices).toHaveBeenCalledWith([4000], expect.arrayContaining(["KC-SIDE-T16-18-H1201-2000-W300-800"]));
+    expect(fetchPrices).toHaveBeenCalledWith(expect.objectContaining({ modules: expect.any(Array) }));
     expect(capture).toHaveBeenCalledWith(2, undefined);
     expect(result.value.images).toHaveLength(2);
     expect(result.value.images.map((i) => i.meta.view)).toEqual(["front-right", "front-left"]);

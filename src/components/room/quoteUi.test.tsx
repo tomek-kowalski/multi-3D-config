@@ -93,7 +93,11 @@ describe("Zamówienie", () => {
     const renderer = vi.fn(async (request: PhotoRequest) => fakePhotos(request.count));
     registerPhotoRenderer(renderer);
     const fonts = join(__dirname, "../../../public/fonts");
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(readFileSync(join(fonts, url.replace("/fonts/", ""))))));
+    // No shop configured on the server: the PDF is built without prices.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => (url.startsWith("/api/") ? Response.json({ code: "shop_not_configured" }, { status: 503 }) : new Response(readFileSync(join(fonts, url.replace("/fonts/", "")))))),
+    );
     URL.createObjectURL = vi.fn(() => "blob:quote") as unknown as typeof URL.createObjectURL;
     URL.revokeObjectURL = vi.fn();
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
@@ -123,6 +127,7 @@ describe("Zamówienie", () => {
           { status: 201 },
         );
       if (key === "GET /api/quotes") return Response.json({ quotes: [] });
+      if (key === "POST /api/pricing") return Response.json({ code: "shop_not_configured" }, { status: 503 });
       if (key.startsWith(`PUT /api/quotes/${id}`) || key.startsWith(`POST /api/quotes/${id}/`)) return Response.json({ stored: true }, { status: 201 });
       throw new Error(`unexpected ${key}`);
     });
@@ -145,7 +150,7 @@ describe("Zamówienie", () => {
     fireEvent.click(screen.getByRole("button", { name: "Zapisz PDF na komputerze" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Oferta OF-20261124-SRV7QZ została zapisana jako PDF."));
     // Stored through the server by its internal id: document, PDF, then the three renderings.
-    expect(api.mock.calls.map(([url, init]) => `${init?.method} ${url}`).filter((c) => !c.startsWith("GET"))).toEqual([
+    expect(api.mock.calls.map(([url, init]) => `${init?.method} ${url}`).filter((c) => !c.startsWith("GET") && !c.endsWith("/api/pricing"))).toEqual([
       "POST /api/quotes",
       `PUT /api/quotes/${id}`,
       `POST /api/quotes/${id}/pdf`,

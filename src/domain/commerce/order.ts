@@ -1,6 +1,6 @@
 import type { Arrangement } from "../arrangement/types";
 import { getFurnitureType } from "../modules/registry";
-import type { ConfigurationSummaryRow, ModuleFootprint, ModuleId, ModuleInstance, ProductReference } from "../modules/types";
+import type { ConfigurationSummaryRow, ModuleFootprint, ModuleId, ModuleInstance, OrderConfirmation, ProductReference } from "../modules/types";
 import { parseArrangementDocument, toArrangementDocument, type ArrangementDocument } from "../serialization/arrangementJson";
 import { fail, ok, type Issue, type Result } from "../shared/issues";
 import type { Placement } from "../spatial/geometry";
@@ -12,7 +12,8 @@ import type { WooLineItem } from "./types";
  *   instance id, type, product reference, dimensions, placement and a readable summary;
  * - `arrangement`: the complete arrangement document, so the shop keeps everything needed to
  *   reconstruct the ordered furniture and its layout — also when only some modules are ordered.
- * Prices are never part of the payload: WooCommerce prices every line itself.
+ * Prices are never part of the payload: WooCommerce prices every line itself. The server rebuilds this
+ * payload from the arrangement before every price check and cart transfer (never trusting a browser copy).
  */
 export const ORDER_FORMAT = "multi3d-order";
 export const ORDER_SCHEMA_VERSION = 1;
@@ -20,12 +21,15 @@ export const ORDER_SCHEMA_VERSION = 1;
 export interface OrderedModule {
   readonly moduleId: ModuleId;
   readonly typeId: string;
+  /** The WooCommerce main product (commercial identity) the module was configured as. */
+  readonly productSku?: string;
   readonly productReference: ProductReference;
   readonly dimensions: ModuleFootprint;
   readonly placement: Placement;
   readonly state: string;
   readonly summary: readonly ConfigurationSummaryRow[];
   readonly items: readonly WooLineItem[];
+  readonly confirmations: readonly OrderConfirmation[];
 }
 
 export interface OrderPayload {
@@ -46,12 +50,14 @@ function orderModule(instance: ModuleInstance): Result<OrderedModule> {
   return ok({
     moduleId: instance.id,
     typeId: instance.typeId,
+    ...(instance.productSku ? { productSku: instance.productSku } : {}),
     productReference: type.productReference(instance.configuration),
     dimensions: type.footprint(instance.configuration),
     placement: instance.placement,
     state: instance.state,
     summary: type.summary(instance.configuration),
     items: items.value,
+    confirmations: type.confirmations?.(instance.configuration) ?? [],
   });
 }
 

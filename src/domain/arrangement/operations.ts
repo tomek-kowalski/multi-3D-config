@@ -96,10 +96,17 @@ function findFreePlacement(arrangement: Arrangement, probe: ModuleInstance): Pla
   return roundPlacement({ x: room.width / 2, y: 0, z: room.depth / 2, rotationDeg: 0 });
 }
 
+/** The commercial product a module is created as: its SKU and optional product-specific default configuration. */
+export interface ProductChoice {
+  readonly productSku?: string;
+  readonly configuration?: unknown;
+}
+
 export function addModule(
   arrangement: Arrangement,
   typeId: FurnitureTypeId,
   configuration?: unknown,
+  productSku?: string,
 ): ArrangementResult<{ id: ModuleId }> {
   const type = getFurnitureType(typeId);
   const config = configuration ?? type.createDefault();
@@ -112,6 +119,7 @@ export function addModule(
     configuration: config,
     placement: { x: 0, y: 0, z: 0, rotationDeg: 0 },
     state: type.states(config)[0],
+    ...(productSku ? { productSku } : {}),
   };
   const instance = { ...probe, placement: findFreePlacement(arrangement, probe) };
   return ok({ arrangement: { ...arrangement, modules: [...arrangement.modules, instance] }, id });
@@ -215,6 +223,7 @@ export function duplicateModule(arrangement: Arrangement, id: ModuleId, side: Si
       typeId: source.typeId,
       configuration: cloneConfiguration(source.typeId, source.configuration),
       state: source.state,
+      ...(source.productSku ? { productSku: source.productSku } : {}),
     },
     side,
   );
@@ -226,15 +235,24 @@ export function addModuleNextTo(
   referenceId: ModuleId,
   typeId: FurnitureTypeId,
   side: Side,
+  product: ProductChoice = {},
 ): ArrangementResult<{ id: ModuleId }> {
   const reference = findModule(arrangement, referenceId);
   if (!reference) return fail({ code: "module_not_found", params: { id: referenceId } });
   const type = getFurnitureType(typeId);
-  const configuration = type.createDefault();
+  const configuration = product.configuration ?? type.createDefault();
+  const issues = type.validate(configuration);
+  if (issues.length > 0) return fail(...issues);
   return placeNextTo(
     arrangement,
     reference,
-    { id: nextModuleId(arrangement), typeId, configuration, state: type.states(configuration)[0] },
+    {
+      id: nextModuleId(arrangement),
+      typeId,
+      configuration,
+      state: type.states(configuration)[0],
+      ...(product.productSku ? { productSku: product.productSku } : {}),
+    },
     side,
   );
 }

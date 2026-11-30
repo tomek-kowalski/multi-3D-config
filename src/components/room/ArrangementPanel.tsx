@@ -17,7 +17,9 @@ import {
 } from "@/domain/arrangement/wallContact";
 import type { Issue } from "@/domain/shared/issues";
 import { isMessageKey, useT, type Translate } from "@/i18n";
-import { downloadJson } from "@/services/woocommerce";
+import { downloadBlob } from "@/services/download";
+import { productConfiguration, useShopCatalogStore } from "@/store/useShopCatalogStore";
+import { ProductCatalog } from "./ProductCatalog";
 import { useArrangementStore, type ActionResult } from "@/store/useArrangementStore";
 import { buttonClass, Card, dangerButtonClass, IssueList, MmField, Segmented, SelectField } from "@/components/ui/fields";
 
@@ -105,40 +107,6 @@ function WallContactInfo({ module }: { module: ModuleInstance }) {
   );
 }
 
-function Catalog() {
-  const t = useT();
-  const add = useArrangementStore((s) => s.addModule);
-  const setMenu = useArrangementStore((s) => s.setActiveMenu);
-  const [issues, setIssues] = useState<readonly Issue[]>([]);
-  return (
-    <section aria-labelledby="catalog" className="space-y-3">
-      <SectionHeading id="catalog">{t("arrangement.catalog")}</SectionHeading>
-      <ul className="space-y-2">
-        {listFurnitureTypes().map((type) => (
-          <li key={type.id} className="flex items-center justify-between gap-3 rounded-lg border border-stone-200 px-3 py-2">
-            <div>
-              <p className="text-sm font-medium text-stone-900">{typeName(t, type.id)}</p>
-              <p className="text-xs text-stone-500">{t(type.geometrySource === "parametric" ? "arrangement.parametric" : "arrangement.importedModel")}</p>
-            </div>
-            <button
-              type="button"
-              className={buttonClass}
-              onClick={() => {
-                const result = add(type.id);
-                setIssues(issuesOf(result));
-                if (result.ok) setMenu("arrangement");
-              }}
-            >
-              {t("arrangement.add")}
-            </button>
-          </li>
-        ))}
-      </ul>
-      <IssueList issues={issues} />
-    </section>
-  );
-}
-
 function ModuleList({ collisions }: { collisions: readonly CollisionIssue[] }) {
   const t = useT();
   const modules = useArrangementStore((s) => s.arrangement.modules);
@@ -189,7 +157,24 @@ function SelectedModuleControls({ module, collisions }: { module: ModuleInstance
   const room = useArrangementStore((s) => s.arrangement.room);
   const store = useArrangementStore.getState;
   const [issues, setIssues] = useState<readonly Issue[]>([]);
-  const [nextType, setNextType] = useState(listFurnitureTypes()[0].id);
+  const catalog = useShopCatalogStore((s) => s.bySku);
+  // "Add next to": the shop's configurable products seen in the picker; templates only without a shop.
+  const nextOptions = useMemo(
+    () =>
+      catalog.size > 0
+        ? [...catalog.values()].map((p) => ({ value: `sku:${p.sku}`, label: p.name }))
+        : listFurnitureTypes().map((ty) => ({ value: `type:${ty.id}`, label: typeName(t, ty.id) })),
+    [catalog, t],
+  );
+  const [nextChoice, setNextChoice] = useState("");
+  const nextValue = nextOptions.some((o) => o.value === nextChoice) ? nextChoice : (nextOptions[0]?.value ?? "");
+  const addNext = (side: "left" | "right") => {
+    if (nextValue.startsWith("sku:")) {
+      const product = catalog.get(nextValue.slice(4));
+      if (product) return run(store().addModuleNextTo(product.templateId, side, { productSku: product.sku, configuration: productConfiguration(product) }));
+    }
+    run(store().addModuleNextTo(nextValue.slice(5), side));
+  };
   const type = getFurnitureType(module.typeId);
   const footprint = type.footprint(module.configuration);
   const states = type.states(module.configuration);
@@ -271,15 +256,15 @@ function SelectedModuleControls({ module, collisions }: { module: ModuleInstance
         </div>
         <SelectField
           label={t("arrangement.addNextTo")}
-          value={nextType}
-          options={listFurnitureTypes().map((ty) => ({ value: ty.id, label: typeName(t, ty.id) }))}
-          onChange={setNextType}
+          value={nextValue}
+          options={nextOptions}
+          onChange={setNextChoice}
         />
         <div className="grid grid-cols-2 gap-2">
-          <button type="button" className={buttonClass} onClick={() => run(store().addModuleNextTo(nextType, "left"))}>
+          <button type="button" className={buttonClass} onClick={() => addNext("left")}>
             ← {t("arrangement.toLeft")}
           </button>
-          <button type="button" className={buttonClass} onClick={() => run(store().addModuleNextTo(nextType, "right"))}>
+          <button type="button" className={buttonClass} onClick={() => addNext("right")}>
             {t("arrangement.toRight")} →
           </button>
         </div>
@@ -330,7 +315,7 @@ function ArrangementFile() {
     <section aria-labelledby="arrangement-file" className="space-y-3">
       <SectionHeading id="arrangement-file">{t("arrangement.file")}</SectionHeading>
       <div className="grid grid-cols-2 gap-2">
-        <button type="button" className={buttonClass} onClick={() => downloadJson(useArrangementStore.getState().exportJson(), "uklad-mebli.json")}>
+        <button type="button" className={buttonClass} onClick={() => downloadBlob(new Blob([useArrangementStore.getState().exportJson()], { type: "application/json" }), "uklad-mebli.json")}>
           {t("arrangement.export")}
         </button>
         <button type="button" className={buttonClass} onClick={() => input.current?.click()}>
@@ -378,7 +363,7 @@ export function ArrangementPanel() {
       {selected && <SelectedModuleControls module={selected} collisions={collisions} />}
       <ModuleList collisions={collisions} />
       <DockingSetting />
-      <Catalog />
+      <ProductCatalog />
       <ArrangementFile />
     </div>
   );

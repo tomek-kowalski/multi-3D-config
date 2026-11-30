@@ -1,65 +1,216 @@
 <?php
 /**
  * Plugin Name: Multi 3D Configurator – WooCommerce bridge
- * Description: Receives orders from the multi-furniture 3D configurator, adds every configured module to the WooCommerce cart (WooCommerce prices them) and stores the complete arrangement with the order so it can be reconstructed.
- * Version: 0.2.0
+ * Description: Adds furniture configured in the multi-furniture 3D configurator to the customer's own WooCommerce cart (signed, validated, all-or-nothing), keeps the configuration with cart lines and orders, and delivers sales enquiries for arrangements that cannot be bought now.
+ * Version: 0.3.0
  * Requires Plugins: woocommerce
  * Text Domain: multi3d
+ * Domain Path: /languages
  *
- * Flow:
- * 1. The configurator POSTs a form to https://shop/?multi3d-cart=1 with the field `multi3d_order`
- *    (JSON, format "multi3d-order", see src/domain/commerce/order.ts). It is a top-level navigation,
- *    so the cart is created in the customer's own shop session.
- * 2. For each ordered module the plugin adds its lines to the cart:
- *    - "product-options": a product configured through its product-options form (ThemeComplete Extra
- *      Product Options on clickbed.pl). The fields are placed in $_POST exactly as the product page
- *      would post them, so the options plugin validates and prices them as for a normal add-to-cart.
- *    - "sku": a simple product or variation looked up by SKU (cabinet component catalog).
- * 3. Each cart line keeps the module id, furniture type and note; the arrangement document is kept in
- *    the session and saved on the order (meta `_multi3d_arrangement`), with per-line meta.
- * 4. The customer is redirected to the cart. Prices always come from WooCommerce.
- * 5. When the hand-off belongs to a stored quotation, the form carries `quoteClaim`: a single-use claim
- *    the quotation's owner obtained through the configurator's server (includes/quotes.php). The order
- *    then keeps the quotation's configuration and pricing snapshot.
+ * Cart hand-off (guest checkout, no account needed):
+ * 1. The configurator's server rebuilds the order from the customer's arrangement, re-reads current prices
+ *    and stock, and signs the payload: multi3d_signature = hex HMAC-SHA256(MULTI3D_BFF_SECRET,
+ *    "multi3d-cart-v2\n" . multi3d_order). The browser posts both fields as a top-level form to
+ *    https://shop/?multi3d-cart=1, so the cart is the customer's own WooCommerce session and its existing
+ *    contents are kept.
+ * 2. This plugin rejects unsigned, altered or expired payloads (15 minutes) and accepts each transfer id
+ *    once (a repeated post from the same session just shows the cart: retries and double clicks are safe).
+ * 3. Every line is checked first (product exists, published and purchasable, stock for the total
+ *    quantity including what is already in the cart, backorder rules); only when all lines pass are they
+ *    added, and if WooCommerce still refuses one, the lines already added are removed again.
+ * 4. Each line keeps the module id, configuration template, main product SKU and transfer id, sealed by a
+ *    line token (HMAC over transfer, module, SKU, quantity, note and the module's line count). Lines whose
+ *    token no longer matches (quantity changed, a line of the module removed, data forged through an API)
+ *    lose the configuration metadata of their whole module and remain ordinary products. Standalone
+ *    purchases of the same products stay possible; they never carry configurator metadata.
+ * 5. On checkout the order keeps the configuration (line meta and the arrangement document).
  *
- * Quotations and shared configurations are served only to the configurator's server
- * (backend-for-frontend), which signs every request: define MULTI3D_BFF_SECRET in wp-config.php
- * (includes/bff.php). The cart hand-off stays a top-level form post in the customer's own shop session,
- * so every customer has their own WooCommerce cart.
+ * Quotations, shared configurations and sales enquiries are served only to the configurator's server
+ * (backend-for-frontend), which signs every request (includes/bff.php).
  *
- * Optional: define MULTI3D_ALLOWED_ORIGIN (e.g. 'https://configurator.example.com') in wp-config.php
- * to allow the configurator to read product prices from the public Store API cross-origin.
+ * wp-config.php:
+ *     define( 'MULTI3D_BFF_SECRET', '<at least 32 random characters, the same as the configurator server>' );
+ *     define( 'MULTI3D_SALES_EMAIL', 'sales@example.com' ); // recipient of sales enquiries (includes/enquiries.php)
+ * Optional: MULTI3D_ALLOWED_ORIGIN for cross-origin Store API reads from the configurator's origin.
  */
 
 defined( 'ABSPATH' ) || exit;
 
-const MULTI3D_ORDER_FIELD   = 'multi3d_order';
-const MULTI3D_MAX_BYTES     = 1048576;
-const MULTI3D_SESSION_KEY   = 'multi3d_arrangement';
-const MULTI3D_CART_ITEM_KEY = 'multi3d';
+const MULTI3D_ORDER_FIELD          = 'multi3d_order';
+const MULTI3D_SIGNATURE_FIELD      = 'multi3d_signature';
+const MULTI3D_MAX_BYTES            = 1048576;
+const MULTI3D_SESSION_KEY          = 'multi3d_arrangement';
+const MULTI3D_TRANSFERS_KEY        = 'multi3d_transfers';
+const MULTI3D_CART_ITEM_KEY        = 'multi3d';
+const MULTI3D_CART_SIGNATURE       = 'multi3d-cart-v2';
+const MULTI3D_LINE_TOKEN_VERSION   = 'multi3d-line-v1';
+const MULTI3D_MAX_LINE_QUANTITY    = 999;
+const MULTI3D_SKU_RE               = '/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/';
+const MULTI3D_MODULE_ID_RE         = '/^[A-Za-z0-9_.:-]{1,80}$/';
 
 require_once __DIR__ . '/includes/bff.php';
 require_once __DIR__ . '/includes/shares.php';
 require_once __DIR__ . '/includes/quotes.php';
+require_once __DIR__ . '/includes/enquiries.php';
 register_activation_hook( __FILE__, 'multi3d_install_schema' );
 register_activation_hook( __FILE__, 'multi3d_schedule_quote_purge' );
 register_deactivation_hook( __FILE__, 'multi3d_unschedule_quote_purge' );
 
+add_action(
+	'init',
+	function () {
+		load_plugin_textdomain( 'multi3d', false, dirname( plugin_basename( __FILE__ ) ) . '/languages' );
+	}
+);
 add_action( 'wp_loaded', 'multi3d_handle_cart_request', 20 );
+
+function multi3d_secret() {
+	return defined( 'MULTI3D_BFF_SECRET' ) && is_string( MULTI3D_BFF_SECRET ) && strlen( MULTI3D_BFF_SECRET ) >= 32 ? MULTI3D_BFF_SECRET : null;
+}
+
+/** Verifies and decodes a posted cart payload. Returns the order array or a WP_Error. */
+function multi3d_verify_cart_payload( $raw, $signature, $now = null ) {
+	$secret = multi3d_secret();
+	if ( null === $secret ) {
+		return new WP_Error( 'not_configured', __( 'The configurator connection is not configured.', 'multi3d' ) );
+	}
+	if ( ! is_string( $raw ) || '' === $raw || strlen( $raw ) > MULTI3D_MAX_BYTES || ! is_string( $signature ) || ! preg_match( '/^[0-9a-f]{64}$/', $signature ) ) {
+		return new WP_Error( 'invalid', __( 'The configuration could not be read.', 'multi3d' ) );
+	}
+	if ( ! hash_equals( hash_hmac( 'sha256', MULTI3D_CART_SIGNATURE . "\n" . $raw, $secret ), $signature ) ) {
+		return new WP_Error( 'signature', __( 'The configuration could not be verified. Please return to the configurator and try again.', 'multi3d' ) );
+	}
+	$order = json_decode( $raw, true );
+	if ( ! is_array( $order ) || ( $order['format'] ?? '' ) !== 'multi3d-order' || 2 !== ( $order['schemaVersion'] ?? null ) || ! is_array( $order['modules'] ?? null ) ) {
+		return new WP_Error( 'format', __( 'Unsupported configuration format.', 'multi3d' ) );
+	}
+	$now = null === $now ? time() : $now;
+	if ( ! is_int( $order['expiresAt'] ?? null ) || $order['expiresAt'] < $now || ! is_int( $order['issuedAt'] ?? null ) || $order['issuedAt'] > $now + 300 ) {
+		return new WP_Error( 'expired', __( 'This configuration hand-off has expired. Please return to the configurator and try again.', 'multi3d' ) );
+	}
+	if ( ! is_string( $order['transferId'] ?? null ) || ! preg_match( MULTI3D_UUID_RE, $order['transferId'] ) ) {
+		return new WP_Error( 'format', __( 'Unsupported configuration format.', 'multi3d' ) );
+	}
+	return $order;
+}
+
+/** The validated lines of a verified order: [ module, sku, quantity, note, product ]. */
+function multi3d_order_lines( array $order ) {
+	$lines  = array();
+	$errors = array();
+	foreach ( $order['modules'] as $module ) {
+		$module_id = is_array( $module ) ? (string) ( $module['moduleId'] ?? '' ) : '';
+		if ( ! preg_match( MULTI3D_MODULE_ID_RE, $module_id ) || ! is_array( $module['items'] ?? null ) || array() === $module['items'] ) {
+			$errors[] = __( 'The configuration could not be read.', 'multi3d' );
+			continue;
+		}
+		$context = array(
+			'module_id'   => $module_id,
+			'type'        => sanitize_key( (string) ( $module['typeId'] ?? '' ) ),
+			'product_sku' => preg_match( MULTI3D_SKU_RE, (string) ( $module['productSku'] ?? '' ) ) ? (string) $module['productSku'] : '',
+			'lines'       => count( $module['items'] ),
+		);
+		foreach ( $module['items'] as $item ) {
+			$sku      = is_array( $item ) ? (string) ( $item['sku'] ?? '' ) : '';
+			$quantity = is_array( $item ) ? ( $item['quantity'] ?? 0 ) : 0;
+			if ( ! preg_match( MULTI3D_SKU_RE, $sku ) || ! is_int( $quantity ) || $quantity < 1 || $quantity > MULTI3D_MAX_LINE_QUANTITY ) {
+				$errors[] = __( 'The configuration could not be read.', 'multi3d' );
+				continue;
+			}
+			$product_id = wc_get_product_id_by_sku( $sku );
+			$product    = $product_id ? wc_get_product( $product_id ) : null;
+			$lines[]    = array(
+				'context'  => $context,
+				'sku'      => $sku,
+				'quantity' => $quantity,
+				'note'     => sanitize_text_field( (string) ( $item['note'] ?? '' ) ),
+				'product'  => $product,
+			);
+		}
+	}
+	return array( $lines, $errors );
+}
+
+/**
+ * Checks every line before anything is added: existence, purchasability (published, priced), stock for
+ * the total demand per stock owner including the customer's current cart, backorder rules.
+ */
+function multi3d_validate_lines( array $lines ) {
+	$errors = array();
+	$demand = array();
+	foreach ( $lines as $line ) {
+		$product = $line['product'];
+		if ( ! $product ) {
+			/* translators: %s: SKU */
+			$errors[] = sprintf( __( 'Product %s does not exist in the shop.', 'multi3d' ), esc_html( $line['sku'] ) );
+			continue;
+		}
+		if ( ! $product->is_purchasable() || 'publish' !== get_post_status( $product->get_parent_id() ? $product->get_parent_id() : $product->get_id() ) ) {
+			/* translators: %s: product name */
+			$errors[] = sprintf( __( '%s cannot be purchased at the moment.', 'multi3d' ), esc_html( $product->get_name() ) );
+			continue;
+		}
+		if ( ! $product->is_in_stock() ) {
+			/* translators: %s: product name */
+			$errors[] = sprintf( __( '%s is out of stock.', 'multi3d' ), esc_html( $product->get_name() ) );
+			continue;
+		}
+		if ( $product->managing_stock() ) {
+			$owner            = $product->get_stock_managed_by_id();
+			$demand[ $owner ] = array(
+				'product'  => $product,
+				'quantity' => ( $demand[ $owner ]['quantity'] ?? 0 ) + $line['quantity'],
+			);
+		}
+	}
+	$in_cart = WC()->cart ? WC()->cart->get_cart_item_quantities() : array();
+	foreach ( $demand as $owner => $entry ) {
+		$product  = $entry['product'];
+		$required = $entry['quantity'] + (int) ( $in_cart[ $owner ] ?? 0 );
+		if ( ! $product->backorders_allowed() && $required > (int) $product->get_stock_quantity() ) {
+			/* translators: 1: product name, 2: required quantity, 3: available quantity */
+			$errors[] = sprintf( __( 'Not enough %1$s in stock: %2$d required (including your cart), %3$d available.', 'multi3d' ), esc_html( $product->get_name() ), $required, max( 0, (int) $product->get_stock_quantity() ) );
+		}
+	}
+	return $errors;
+}
+
+/** HMAC seal of one configurator cart line. */
+function multi3d_line_token( $transfer_id, array $context, $sku, $quantity, $note ) {
+	$secret = multi3d_secret();
+	if ( null === $secret ) {
+		return '';
+	}
+	$data = implode( "\n", array( MULTI3D_LINE_TOKEN_VERSION, $transfer_id, $context['module_id'], (string) $context['lines'], $sku, (string) $quantity, $note ) );
+	return hash_hmac( 'sha256', $data, $secret );
+}
 
 function multi3d_handle_cart_request() {
 	if ( ! isset( $_GET['multi3d-cart'] ) || 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! function_exists( 'WC' ) ) {
 		return;
 	}
-	$raw = isset( $_POST[ MULTI3D_ORDER_FIELD ] ) ? wp_unslash( $_POST[ MULTI3D_ORDER_FIELD ] ) : ''; // phpcs:ignore WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput
-	if ( ! is_string( $raw ) || '' === $raw || strlen( $raw ) > MULTI3D_MAX_BYTES ) {
-		multi3d_fail( __( 'The configuration could not be read.', 'multi3d' ) );
+	// phpcs:disable WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput -- authenticated by the HMAC signature.
+	$raw       = isset( $_POST[ MULTI3D_ORDER_FIELD ] ) ? wp_unslash( $_POST[ MULTI3D_ORDER_FIELD ] ) : '';
+	$signature = isset( $_POST[ MULTI3D_SIGNATURE_FIELD ] ) ? wp_unslash( $_POST[ MULTI3D_SIGNATURE_FIELD ] ) : '';
+	// phpcs:enable
+	$order = multi3d_verify_cart_payload( $raw, $signature );
+	if ( is_wp_error( $order ) ) {
+		multi3d_fail( array( $order->get_error_message() ) );
 	}
-	$order = json_decode( $raw, true );
-	if ( ! is_array( $order ) || ( $order['format'] ?? '' ) !== 'multi3d-order' || 1 !== ( $order['schemaVersion'] ?? null ) || ! is_array( $order['modules'] ?? null ) ) {
-		multi3d_fail( __( 'Unsupported configuration format.', 'multi3d' ) );
+	$result = multi3d_apply_cart_transfer( $order );
+	if ( ! $result['ok'] ) {
+		multi3d_fail( $result['errors'] );
 	}
+	wc_add_notice( $result['duplicate'] ? __( 'This configuration is already in your cart.', 'multi3d' ) : __( 'Your configuration has been added to the cart.', 'multi3d' ), $result['duplicate'] ? 'notice' : 'success' );
+	wp_safe_redirect( wc_get_cart_url() );
+	exit;
+}
 
+/**
+ * Adds a verified transfer to the current customer's cart, all lines or none.
+ * Returns array( 'ok' => bool, 'duplicate' => bool, 'errors' => string[], 'keys' => string[] ).
+ */
+function multi3d_apply_cart_transfer( array $order ) {
 	if ( null === WC()->session ) {
 		WC()->initialize_session();
 	}
@@ -70,125 +221,211 @@ function multi3d_handle_cart_request() {
 		wc_load_cart();
 	}
 
+	// Each transfer once. The same session posting it again (double click, back button) just sees its cart.
+	$transfer_id = $order['transferId'];
+	$owner       = hash( 'sha256', (string) multi3d_customer_session_id() );
+	$used_key    = 'multi3d_tx_' . $transfer_id;
+	$used_by     = get_transient( $used_key );
+	if ( false !== $used_by ) {
+		return hash_equals( (string) $used_by, $owner )
+			? array( 'ok' => true, 'duplicate' => true, 'errors' => array(), 'keys' => array() )
+			: array( 'ok' => false, 'duplicate' => false, 'errors' => array( __( 'This configuration hand-off has already been used. Please return to the configurator and try again.', 'multi3d' ) ), 'keys' => array() );
+	}
+
+	list( $lines, $errors ) = multi3d_order_lines( $order );
+	if ( array() === $lines ) {
+		$errors[] = __( 'The configuration could not be read.', 'multi3d' );
+	}
+	$errors = array_merge( $errors, multi3d_validate_lines( $lines ) );
+	if ( array() !== $errors ) {
+		return array( 'ok' => false, 'duplicate' => false, 'errors' => array_values( array_unique( $errors ) ), 'keys' => array() );
+	}
+
+	// Reserve the transfer id before adding (a concurrent second post then sees it as used).
+	set_transient( $used_key, $owner, DAY_IN_SECONDS );
+
 	// Lets the quotation module link the order to a stored quotation (includes/quotes.php).
 	do_action( 'multi3d_cart_request', $order );
 
-	$accepted = is_array( $order['acceptedTerms'] ?? null ) ? $order['acceptedTerms'] : array();
-	$added    = 0;
-	foreach ( $order['modules'] as $module ) {
-		if ( ! is_array( $module ) || ! is_array( $module['items'] ?? null ) ) {
-			continue;
-		}
-		$context = array(
-			'module_id' => sanitize_text_field( (string) ( $module['moduleId'] ?? '' ) ),
-			'type'      => sanitize_key( (string) ( $module['typeId'] ?? '' ) ),
+	$added = array();
+	foreach ( $lines as $line ) {
+		$product = $line['product'];
+		$data    = array(
+			MULTI3D_CART_ITEM_KEY => array_merge(
+				$line['context'],
+				array(
+					'note'        => $line['note'],
+					'transfer_id' => $transfer_id,
+					'quantity'    => $line['quantity'],
+					'token'       => multi3d_line_token( $transfer_id, $line['context'], $line['sku'], $line['quantity'], $line['note'] ),
+				)
+			),
 		);
-		foreach ( $module['items'] as $item ) {
-			if ( multi3d_add_item( $item, $context, $accepted ) ) {
-				++$added;
-			}
+		try {
+			$key = $product->is_type( 'variation' )
+				? WC()->cart->add_to_cart( $product->get_parent_id(), $line['quantity'], $product->get_id(), $product->get_variation_attributes(), $data )
+				: WC()->cart->add_to_cart( $product->get_id(), $line['quantity'], 0, array(), $data );
+		} catch ( Exception $e ) {
+			$key = false;
 		}
+		if ( ! $key ) {
+			// All or nothing: remove what this transfer added; WooCommerce has added its own notice.
+			foreach ( $added as $added_key ) {
+				WC()->cart->remove_cart_item( $added_key );
+			}
+			delete_transient( $used_key );
+			return array( 'ok' => false, 'duplicate' => false, 'errors' => array( __( 'Your configuration could not be added to the cart. Nothing was added.', 'multi3d' ) ), 'keys' => array() );
+		}
+		$added[] = $key;
 	}
 
-	// Keep the full arrangement for the order (also when only some modules were ordered).
+	// Keep the full arrangement for the order, per transfer (several configurations may share a cart).
+	$transfers = WC()->session->get( MULTI3D_TRANSFERS_KEY );
+	$transfers = is_array( $transfers ) ? array_slice( $transfers, -9, null, true ) : array();
 	if ( is_array( $order['arrangement'] ?? null ) ) {
-		WC()->session->set( MULTI3D_SESSION_KEY, wp_json_encode( $order['arrangement'] ) );
+		$transfers[ $transfer_id ] = array(
+			'arrangement'   => wp_json_encode( $order['arrangement'] ),
+			'confirmations' => array_values( array_filter( (array) ( $order['acceptedConfirmations'] ?? array() ), 'is_string' ) ),
+		);
+		WC()->session->set( MULTI3D_SESSION_KEY, $transfers[ $transfer_id ]['arrangement'] );
 	}
-
-	if ( $added > 0 ) {
-		wc_add_notice( __( 'Your configuration has been added to the cart.', 'multi3d' ), 'success' );
-	}
-	wp_safe_redirect( wc_get_cart_url() );
-	exit;
+	WC()->session->set( MULTI3D_TRANSFERS_KEY, $transfers );
+	return array( 'ok' => true, 'duplicate' => false, 'errors' => array(), 'keys' => $added );
 }
 
-function multi3d_fail( $message ) {
+/** The WooCommerce customer session id (guests included). */
+function multi3d_customer_session_id() {
+	if ( method_exists( WC()->session, 'get_customer_id' ) ) {
+		return WC()->session->get_customer_id();
+	}
+	return WC()->session->id ?? '';
+}
+
+function multi3d_fail( array $messages ) {
 	if ( function_exists( 'wc_add_notice' ) ) {
-		wc_add_notice( $message, 'error' );
+		foreach ( $messages as $message ) {
+			wc_add_notice( $message, 'error' );
+		}
 	}
 	wp_safe_redirect( function_exists( 'wc_get_cart_url' ) ? wc_get_cart_url() : home_url( '/' ) );
 	exit;
 }
 
-/**
- * Adds one line. Returns true when WooCommerce accepted it; WooCommerce (and the options plugin)
- * report their own notices otherwise.
- */
-function multi3d_add_item( $item, array $context, array $accepted ) {
-	if ( ! is_array( $item ) ) {
+/** True when the line carries configurator metadata whose seal matches its current state. */
+function multi3d_line_is_sealed( array $cart_item ) {
+	$meta = $cart_item[ MULTI3D_CART_ITEM_KEY ] ?? null;
+	if ( ! is_array( $meta ) || ! is_string( $meta['token'] ?? null ) || ! is_string( $meta['transfer_id'] ?? null ) || ! isset( $meta['module_id'], $meta['lines'] ) ) {
 		return false;
 	}
-	$quantity = max( 1, (int) ( $item['quantity'] ?? 1 ) );
-	$kind     = $item['kind'] ?? '';
+	$product = $cart_item['data'] ?? null;
+	$sku     = $product instanceof WC_Product ? $product->get_sku() : '';
+	$expect  = multi3d_line_token( $meta['transfer_id'], $meta, $sku, (int) ( $cart_item['quantity'] ?? 0 ), (string) ( $meta['note'] ?? '' ) );
+	return '' !== $expect && hash_equals( $expect, $meta['token'] );
+}
 
-	if ( 'product-options' === $kind ) {
-		$product_id = absint( $item['productId'] ?? 0 );
-		$product    = wc_get_product( $product_id );
-		if ( ! $product || ! $product->is_purchasable() || ! is_array( $item['fields'] ?? null ) ) {
-			wc_add_notice( sprintf( __( 'Product #%d is not available.', 'multi3d' ), $product_id ), 'error' );
-			return false;
+/**
+ * Cart integrity, on every cart load (classic pages, Store API, GraphQL): configurator metadata is kept
+ * only on complete, unmodified modules. Anything else becomes an ordinary product line.
+ */
+function multi3d_enforce_cart_integrity( $cart ) {
+	if ( ! $cart instanceof WC_Cart ) {
+		return;
+	}
+	$groups = array();
+	foreach ( $cart->get_cart() as $key => $item ) {
+		if ( ! isset( $item[ MULTI3D_CART_ITEM_KEY ] ) ) {
+			continue;
 		}
-		$fields = array();
-		foreach ( $item['fields'] as $name => $value ) {
-			// Only the options plugin's own form fields are forwarded.
-			if ( is_string( $name ) && preg_match( '/^tmcp_[a-z]+_\d+(_\d+)?$/', $name ) && is_string( $value ) ) {
-				$fields[ $name ] = $value;
+		$meta  = is_array( $item[ MULTI3D_CART_ITEM_KEY ] ) ? $item[ MULTI3D_CART_ITEM_KEY ] : array();
+		$group = (string) ( $meta['transfer_id'] ?? '' ) . '|' . (string) ( $meta['module_id'] ?? '' );
+		$groups[ $group ]['keys'][]   = $key;
+		$groups[ $group ]['expected'] = (int) ( $meta['lines'] ?? 0 );
+		$groups[ $group ]['valid']    = ( $groups[ $group ]['valid'] ?? true ) && multi3d_line_is_sealed( $item );
+	}
+	$broken = false;
+	foreach ( $groups as $group ) {
+		if ( $group['valid'] && count( $group['keys'] ) === $group['expected'] ) {
+			continue;
+		}
+		foreach ( $group['keys'] as $key ) {
+			unset( $cart->cart_contents[ $key ][ MULTI3D_CART_ITEM_KEY ] );
+		}
+		$broken = true;
+	}
+	if ( $broken ) {
+		$cart->set_session();
+		if ( function_exists( 'wc_add_notice' ) && ! wc_has_notice( __( 'A configured piece of furniture in your cart was changed. Its products remain in the cart as individual items.', 'multi3d' ), 'notice' ) ) {
+			wc_add_notice( __( 'A configured piece of furniture in your cart was changed. Its products remain in the cart as individual items.', 'multi3d' ), 'notice' );
+		}
+	}
+}
+add_action( 'woocommerce_cart_loaded_from_session', 'multi3d_enforce_cart_integrity', 20 );
+add_action(
+	'woocommerce_check_cart_items',
+	function () {
+		multi3d_enforce_cart_integrity( WC()->cart );
+	},
+	1
+);
+
+/** Configurator lines have a fixed quantity (it is part of the configuration). */
+add_filter(
+	'woocommerce_cart_item_quantity',
+	function ( $html, $cart_item_key, $cart_item ) {
+		return multi3d_line_is_sealed( $cart_item ) ? sprintf( '%d <input type="hidden" name="cart[%s][qty]" value="%d" />', (int) $cart_item['quantity'], esc_attr( $cart_item_key ), (int) $cart_item['quantity'] ) : $html;
+	},
+	10,
+	3
+);
+add_filter(
+	'woocommerce_store_api_product_quantity_editable',
+	function ( $editable, $product, $cart_item ) {
+		return is_array( $cart_item ) && multi3d_line_is_sealed( $cart_item ) ? false : $editable;
+	},
+	10,
+	3
+);
+
+/** Removing one line of a configured module removes the whole module (it would be incomplete). */
+add_action(
+	'woocommerce_remove_cart_item',
+	function ( $removed_key, $cart ) {
+		static $running = false;
+		$item = $cart->get_cart()[ $removed_key ] ?? null;
+		if ( $running || ! is_array( $item ) || ! multi3d_line_is_sealed( $item ) ) {
+			return;
+		}
+		$running = true;
+		$meta    = $item[ MULTI3D_CART_ITEM_KEY ];
+		foreach ( $cart->get_cart() as $key => $other ) {
+			$m = $other[ MULTI3D_CART_ITEM_KEY ] ?? null;
+			if ( $key !== $removed_key && is_array( $m ) && ( $m['transfer_id'] ?? '' ) === $meta['transfer_id'] && ( $m['module_id'] ?? '' ) === $meta['module_id'] ) {
+				$cart->remove_cart_item( $key );
 			}
 		}
-		// The shop's terms checkbox: only if the customer ticked it in the configurator.
-		$terms_field = is_string( $item['termsField'] ?? null ) ? $item['termsField'] : '';
-		$terms_key   = $product_id . ':' . $terms_field;
-		if ( $terms_field && preg_match( '/^tmcp_checkbox_\d+_\d+$/', $terms_field ) && isset( $accepted[ $terms_key ] ) && $accepted[ $terms_key ] === ( $item['termsValue'] ?? null ) ) {
-			$fields[ $terms_field ] = (string) $item['termsValue'];
-		}
-		$request = array_merge(
-			$fields,
-			array(
-				'add-to-cart' => $product_id,
-				'tcaddtocart' => $product_id,
-				'quantity'    => $quantity,
-			)
-		);
-		$backup_post    = $_POST; // phpcs:ignore WordPress.Security.NonceVerification
-		$backup_request = $_REQUEST; // phpcs:ignore WordPress.Security.NonceVerification
-		$_POST          = $request;
-		$_REQUEST       = $request;
-		$key            = WC()->cart->add_to_cart( $product_id, $quantity, 0, array(), array( MULTI3D_CART_ITEM_KEY => $context ) );
-		$_POST          = $backup_post;
-		$_REQUEST       = $backup_request;
-		return (bool) $key;
-	}
-
-	if ( 'sku' === $kind ) {
-		$sku        = sanitize_text_field( (string) ( $item['sku'] ?? '' ) );
-		$product_id = $sku ? wc_get_product_id_by_sku( $sku ) : 0;
-		$product    = $product_id ? wc_get_product( $product_id ) : null;
-		if ( ! $product || ! $product->is_purchasable() ) {
-			wc_add_notice( sprintf( __( 'Product %s is not available in the shop.', 'multi3d' ), esc_html( $sku ) ), 'error' );
-			return false;
-		}
-		$data = array( MULTI3D_CART_ITEM_KEY => array_merge( $context, array( 'note' => sanitize_text_field( (string) ( $item['note'] ?? '' ) ) ) ) );
-		if ( $product->is_type( 'variation' ) ) {
-			return (bool) WC()->cart->add_to_cart( $product->get_parent_id(), $quantity, $product->get_id(), $product->get_variation_attributes(), $data );
-		}
-		return (bool) WC()->cart->add_to_cart( $product->get_id(), $quantity, 0, array(), $data );
-	}
-	return false;
-}
+		$running = false;
+	},
+	10,
+	2
+);
 
 /** Shows which configured module a cart line belongs to. */
 add_filter(
 	'woocommerce_get_item_data',
 	function ( $data, $cart_item ) {
-		$meta = $cart_item[ MULTI3D_CART_ITEM_KEY ] ?? null;
-		if ( is_array( $meta ) && ! empty( $meta['module_id'] ) ) {
+		if ( ! multi3d_line_is_sealed( $cart_item ) ) {
+			return $data;
+		}
+		$meta   = $cart_item[ MULTI3D_CART_ITEM_KEY ];
+		$data[] = array(
+			'name'  => __( 'Configured furniture', 'multi3d' ),
+			'value' => esc_html( ( $meta['product_sku'] ? $meta['product_sku'] : $meta['type'] ) . ' · ' . $meta['module_id'] ),
+		);
+		if ( ! empty( $meta['note'] ) ) {
 			$data[] = array(
-				'name'  => __( 'Configured module', 'multi3d' ),
-				'value' => esc_html( $meta['module_id'] . ( $meta['type'] ? ' (' . $meta['type'] . ')' : '' ) ),
+				'name'  => __( 'Details', 'multi3d' ),
+				'value' => esc_html( $meta['note'] ),
 			);
-			if ( ! empty( $meta['note'] ) ) {
-				$data[] = array( 'name' => __( 'For', 'multi3d' ), 'value' => esc_html( $meta['note'] ) );
-			}
 		}
 		return $data;
 	},
@@ -196,33 +433,50 @@ add_filter(
 	2
 );
 
-/** Line meta on the order: module id, furniture type, note. */
+/** Line meta on the order (classic and block checkout): module, template, product, transfer, note. */
 add_action(
 	'woocommerce_checkout_create_order_line_item',
 	function ( $line, $cart_item_key, $values ) {
-		$meta = $values[ MULTI3D_CART_ITEM_KEY ] ?? null;
-		if ( ! is_array( $meta ) ) {
+		if ( ! multi3d_line_is_sealed( $values ) ) {
 			return;
 		}
-		$line->add_meta_data( '_multi3d_module_id', $meta['module_id'] ?? '' );
-		$line->add_meta_data( '_multi3d_type', $meta['type'] ?? '' );
+		$meta = $values[ MULTI3D_CART_ITEM_KEY ];
+		$line->add_meta_data( '_multi3d_module_id', $meta['module_id'] );
+		$line->add_meta_data( '_multi3d_type', $meta['type'] );
+		$line->add_meta_data( '_multi3d_product_sku', $meta['product_sku'] );
+		$line->add_meta_data( '_multi3d_transfer_id', $meta['transfer_id'] );
+		$line->add_meta_data( __( 'Configured furniture', 'multi3d' ), ( $meta['product_sku'] ? $meta['product_sku'] : $meta['type'] ) . ' · ' . $meta['module_id'] );
 		if ( ! empty( $meta['note'] ) ) {
-			$line->add_meta_data( __( 'For', 'multi3d' ), $meta['note'] );
+			$line->add_meta_data( __( 'Details', 'multi3d' ), $meta['note'] );
 		}
 	},
 	10,
 	3
 );
 
-/** The complete arrangement document on the order, for reconstruction. */
+/** The arrangement documents of the configurations in the order, for reconstruction. */
 add_action(
 	'woocommerce_checkout_create_order',
 	function ( $order ) {
-		$arrangement = WC()->session ? WC()->session->get( MULTI3D_SESSION_KEY ) : null;
-		if ( is_string( $arrangement ) && '' !== $arrangement ) {
-			$order->update_meta_data( '_multi3d_arrangement', $arrangement );
-			WC()->session->set( MULTI3D_SESSION_KEY, null );
+		if ( ! WC()->session || ! WC()->cart ) {
+			return;
 		}
+		$transfers = WC()->session->get( MULTI3D_TRANSFERS_KEY );
+		$transfers = is_array( $transfers ) ? $transfers : array();
+		$used      = array();
+		foreach ( WC()->cart->get_cart() as $item ) {
+			if ( multi3d_line_is_sealed( $item ) && isset( $transfers[ $item[ MULTI3D_CART_ITEM_KEY ]['transfer_id'] ] ) ) {
+				$used[ $item[ MULTI3D_CART_ITEM_KEY ]['transfer_id'] ] = $transfers[ $item[ MULTI3D_CART_ITEM_KEY ]['transfer_id'] ];
+			}
+		}
+		if ( array() === $used ) {
+			return;
+		}
+		$last = end( $used );
+		$order->update_meta_data( '_multi3d_arrangement', $last['arrangement'] );
+		$order->update_meta_data( '_multi3d_transfers', wp_json_encode( $used ) );
+		WC()->session->set( MULTI3D_TRANSFERS_KEY, array_diff_key( $transfers, $used ) );
+		WC()->session->set( MULTI3D_SESSION_KEY, null );
 	}
 );
 

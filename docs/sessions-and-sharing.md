@@ -122,7 +122,7 @@ day, and expired legacy quotations. Anything `ordered` is kept.
 - `Cache-Control: private, no-store` on every API response; `/c/*` pages are sent with
   `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`.
 - WordPress authentication failures are reported to the browser as 502 without details.
-- No WooCommerce API credentials exist in the configurator, and the browser never sees the BFF secret.
+- WooCommerce API credentials (an optional read-only application password) live only in the server environment; the browser never sees them or the BFF secret. See docs/woocommerce-integration.md.
 
 ## Production deployment changes
 

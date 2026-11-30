@@ -2,7 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { getFurnitureType } from "../modules/registry";
-import { bedFormFields, BED_TYPES, type BedConfiguration } from "./bedType";
+import { BED_TYPES, type BedConfiguration } from "./bedType";
+import { bedOrderItems } from "./bedSkus";
 import { BED_PRODUCTS, findDecor, getBedModel, getBedOptions } from "./catalog";
 import { BED_SPECS, maxSpec } from "./specs";
 
@@ -108,7 +109,7 @@ describe("colour and decor selection", () => {
     expect(front.swatch?.hex).toMatch(/^#[0-9A-F]{6}$/);
   });
 
-  it("maps the configuration to the exact fields the shop's product form posts", () => {
+  it("maps the configuration to the WooCommerce simple products (SKU) of the validated import", () => {
     const options = getBedOptions(4000);
     const config: BedConfiguration = {
       size: "160x200",
@@ -119,27 +120,21 @@ describe("colour and decor selection", () => {
       firmness: "H4",
       addons: { shelf: true, led: false },
     };
-    const fields = bedFormFields(options, config);
-    expect(fields).toEqual({
-      ok: true,
-      value: {
-        tmcp_select_0: "160 x 200_3",
-        tmcp_select_4: "Color_1",
-        tmcp_radio_8: "0190 PE Black_15",
-        tmcp_radio_9: "8681 SU Brilliant White_0",
-        tmcp_select_21: "Tak_1",
-        tmcp_select_23: "H4_1",
-        tmcp_select_24: "Tak_1",
-        tmcp_select_25: "Nie_0",
-      },
-    });
+    const items = bedOrderItems("clickbed-o", options, config);
+    expect(items.ok && items.value.map((i) => [i.sku, i.quantity])).toEqual([
+      ["CB-BED-O-160X200-COLOR", 1],
+      ["CB-MAT-VS-160X200", 1],
+      ["CB-SHELF-O", 1],
+    ]);
+    expect(items.ok && items.value[1].note).toBe("H4");
+    expect(items.ok && items.value[0].note).toMatch(/^front 0190 PE .+ \/ body 8681 SU .+$/);
   });
 });
 
 describe("bed spatial volumes", () => {
   it("covers both the published dimensions and the 3D model in every state", () => {
     for (const type of BED_TYPES) {
-      const options = getBedOptions((type.productReference(type.createDefault()) as { productId: number }).productId);
+      const options = getBedOptions(BED_PRODUCTS.find((p) => p.typeId === type.id)!.productId);
       for (const size of options.sizes) {
         const config = { ...type.createDefault(), size: size.key };
         const spec = BED_SPECS[type.id][size.key];

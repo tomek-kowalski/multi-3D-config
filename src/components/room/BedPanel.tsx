@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ItemPrice } from "./ItemPrice";
 import { CheckIcon, SectionHeading } from "@/components/configurator/SectionHeading";
 import { NO_SWATCH_COLOR } from "@/components/three/modules/BedModel";
 import type { BedConfiguration } from "@/domain/beds/bedType";
@@ -121,7 +122,14 @@ export function BedPanel({ module }: { module: ModuleInstance }) {
     <div className="space-y-7">
       <section aria-labelledby="bed-size" className="space-y-3">
         <SectionHeading id="bed-size">{t("bed.size")}</SectionHeading>
-        <Segmented label={t("bed.mattressSize")} value={config.size} options={options.sizes.map((s) => ({ value: s.key, label: s.label }))} onChange={(size) => update({ size })} />
+        <Segmented
+          label={t("bed.mattressSize")}
+          value={config.size}
+          options={options.sizes.map((s) => ({ value: s.key, label: s.label }))}
+          onChange={(size) => update({ size })}
+          aside={<ItemPrice group="bed" />}
+        />
+        <p className="-mt-1 text-[11px] text-stone-400">{t("price.bedIncludes")}</p>
         <Segmented
           label={t("bed.state")}
           value={module.state}
@@ -147,6 +155,7 @@ export function BedPanel({ module }: { module: ModuleInstance }) {
           <div className="space-y-4" data-mattress-control>
             <Segmented
               label={t("bed.mattress")}
+              aside={<ItemPrice group="mattress" />}
               value={config.mattress ? "yes" : "no"}
               options={[
                 { value: "no", label: t("common.no") },
@@ -172,6 +181,7 @@ export function BedPanel({ module }: { module: ModuleInstance }) {
             <Segmented
               key={addon.id}
               label={isMessageKey(key) ? t(key) : addon.label}
+              aside={<ItemPrice group={`addon.${addon.id}`} />}
               value={config.addons[addon.id] ? "yes" : "no"}
               options={[
                 { value: "no", label: t("common.no") },

@@ -1,0 +1,68 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: Multi 3D Configurator 0.3.0\n"
+"Language: pl_PL\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<12 || n%100>14) ? 1 : 2);\n"
+
+msgid "%s cannot be purchased at the moment."
+msgstr "Produktu %s nie można w tej chwili kupić."
+
+msgid "%s is out of stock."
+msgstr "Produkt %s jest niedostępny w magazynie."
+
+msgid "A configured piece of furniture in your cart was changed. Its products remain in the cart as individual items."
+msgstr "Skonfigurowany mebel w koszyku został zmieniony. Jego produkty pozostają w koszyku jako osobne pozycje."
+
+msgid "Configurator arrangement"
+msgstr "Układ z konfiguratora"
+
+msgid "Configurator enquiries"
+msgstr "Zapytania z konfiguratora"
+
+msgid "Configured furniture"
+msgstr "Skonfigurowany mebel"
+
+msgid "Details"
+msgstr "Szczegóły"
+
+msgid "Import this JSON in the configurator (Arrangement → Import) to reconstruct the order."
+msgstr "Zaimportuj ten JSON w konfiguratorze (Układ → Importuj), aby odtworzyć zamówienie."
+
+msgid "No configurator data."
+msgstr "Brak danych z konfiguratora."
+
+msgid "Not enough %1$s in stock: %2$d required (including your cart), %3$d available."
+msgstr "Niewystarczająca ilość: %1$s – potrzeba %2$d (łącznie z koszykiem), dostępne %3$d."
+
+msgid "Product %s does not exist in the shop."
+msgstr "Produktu %s nie ma w sklepie."
+
+msgid "The configuration could not be read."
+msgstr "Nie udało się odczytać konfiguracji."
+
+msgid "The configuration could not be verified. Please return to the configurator and try again."
+msgstr "Nie udało się zweryfikować konfiguracji. Wróć do konfiguratora i spróbuj ponownie."
+
+msgid "The configurator connection is not configured."
+msgstr "Połączenie z konfiguratorem nie jest skonfigurowane."
+
+msgid "This configuration hand-off has already been used. Please return to the configurator and try again."
+msgstr "Ta konfiguracja została już przekazana. Wróć do konfiguratora i spróbuj ponownie."
+
+msgid "This configuration hand-off has expired. Please return to the configurator and try again."
+msgstr "Czas na przekazanie konfiguracji minął. Wróć do konfiguratora i spróbuj ponownie."
+
+msgid "This configuration is already in your cart."
+msgstr "Ta konfiguracja jest już w Twoim koszyku."
+
+msgid "Unsupported configuration format."
+msgstr "Nieobsługiwany format konfiguracji."
+
+msgid "Your configuration could not be added to the cart. Nothing was added."
+msgstr "Nie udało się dodać konfiguracji do koszyka. Nic nie zostało dodane."
+
+msgid "Your configuration has been added to the cart."
+msgstr "Twoja konfiguracja została dodana do koszyka."

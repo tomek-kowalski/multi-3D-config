@@ -68,6 +68,40 @@ function call( $method, $route, $session = '', $json = null, array $override = a
 	return stub_rest_dispatch( signed( $method, $route, $session, $body, $override ) );
 }
 
+/** A cart payload as the configurator's server builds it (src/server/shop/cartTransfer.ts). */
+function cart_order( array $items, array $override = array() ) {
+	return array_merge(
+		array(
+			'format'                => 'multi3d-order',
+			'schemaVersion'         => 2,
+			'transferId'            => multi3d_uuid4(),
+			'issuedAt'              => time(),
+			'expiresAt'             => time() + 900,
+			'modules'               => array(
+				array(
+					'moduleId'   => 'module-1',
+					'typeId'     => 'clickbed-o',
+					'productSku' => 'CFG-CLICKBED-O',
+					'items'      => $items,
+				),
+			),
+			'acceptedConfirmations' => array( 'module-1:terms' ),
+			'arrangement'           => array( 'format' => 'multi3d-arrangement' ),
+		),
+		$override
+	);
+}
+
+function sign_cart( $json, $secret = MULTI3D_BFF_SECRET ) {
+	return hash_hmac( 'sha256', "multi3d-cart-v2\n" . $json, $secret );
+}
+
+function fresh_customer() {
+	WC()->initialize_session();
+	WC()->session->set_customer_session_cookie( true );
+	wc_load_cart();
+}
+
 function snapshot_json( $width = 4000 ) {
 	return json_encode(
 		array(
@@ -374,17 +408,137 @@ test(
 		do_action( 'multi3d_cart_request', array( 'quoteClaim' => $claim ) );
 		same( $q['id'], WC()->session->get( 'multi3d_quote_id' ), 'claim accepted' );
 		same( null, multi3d_take_cart_claim( $claim ), 'claim is single-use' );
-		WC()->session->set( MULTI3D_SESSION_KEY, '{"format":"multi3d-arrangement"}' );
+		wc_load_cart();
+		$result = multi3d_apply_cart_transfer( cart_order( array( array( 'sku' => 'CB-BED-O-140X200-STANDARD', 'quantity' => 1 ) ) ) );
+		check( $result['ok'], 'configuration added to the cart' );
 		$order = new Stub_Order();
 		do_action( 'woocommerce_checkout_create_order', $order );
 		same( $q['id'], $order->get_meta( '_multi3d_quote_id' ), 'order linked by id' );
 		same( $q['number'], $order->get_meta( '_multi3d_quote_number' ), 'order shows the number' );
 		check( false !== strpos( $order->get_meta( '_multi3d_quote' ), '"total":100' ), 'pricing snapshot copied to the order' );
 		same( '{"format":"multi3d-arrangement"}', $order->get_meta( '_multi3d_arrangement' ), 'configuration copied to the order' );
+		check( false !== strpos( (string) $order->get_meta( '_multi3d_transfers' ), 'module-1:terms' ), 'accepted confirmations kept with the order' );
 		$row = rows( 'quotes', "id = '{$q['id']}'" )[0];
 		same( array( 'ordered', null ), array( $row['status'], $row['expires_at'] ), 'quotation kept' );
 		$share = rows( 'shared_configs', "quote_id = '{$q['id']}'" )[0];
 		same( array( 'ordered', null ), array( $share['status'], $share['expires_at'] ), 'its configuration link kept' );
+	}
+);
+
+test(
+	'the cart hand-off accepts only payloads signed by the configurator server, fresh and well-formed',
+	function () {
+		$json = wp_json_encode( cart_order( array( array( 'sku' => 'CB-BED-O-140X200-STANDARD', 'quantity' => 1 ) ) ) );
+		check( is_array( multi3d_verify_cart_payload( $json, sign_cart( $json ) ) ), 'signed payload accepted' );
+		check( is_wp_error( multi3d_verify_cart_payload( $json, '' ) ), 'unsigned payload refused' );
+		check( is_wp_error( multi3d_verify_cart_payload( $json, sign_cart( $json, str_repeat( 'x', 40 ) ) ) ), 'wrong secret refused' );
+		$tampered = str_replace( '"quantity":1', '"quantity":50', $json );
+		check( is_wp_error( multi3d_verify_cart_payload( $tampered, sign_cart( $json ) ) ), 'changed quantity refused' );
+		$expired = wp_json_encode( cart_order( array( array( 'sku' => 'CB-BED-O-140X200-STANDARD', 'quantity' => 1 ) ), array( 'expiresAt' => time() - 1 ) ) );
+		check( is_wp_error( multi3d_verify_cart_payload( $expired, sign_cart( $expired ) ) ), 'expired payload refused' );
+		$v1 = wp_json_encode( cart_order( array(), array( 'schemaVersion' => 1 ) ) );
+		check( is_wp_error( multi3d_verify_cart_payload( $v1, sign_cart( $v1 ) ) ), 'old unsigned format refused' );
+	}
+);
+
+test(
+	'a transfer adds all lines or none, and each transfer is used once per customer session',
+	function () {
+		fresh_customer();
+		$order = cart_order( array( array( 'sku' => 'CB-BED-O-140X200-STANDARD', 'quantity' => 1 ), array( 'sku' => 'CB-MAT-VS-140X200', 'quantity' => 1, 'note' => 'H3' ) ) );
+		$first = multi3d_apply_cart_transfer( $order );
+		check( $first['ok'] && ! $first['duplicate'], 'added' );
+		same( 2, count( WC()->cart->get_cart() ), 'two lines' );
+		$again = multi3d_apply_cart_transfer( $order );
+		check( $again['ok'] && $again['duplicate'], 'repeated post is recognised' );
+		same( 2, count( WC()->cart->get_cart() ), 'nothing added twice' );
+		$other_session = WC()->session->id;
+		fresh_customer();
+		check( WC()->session->id !== $other_session, 'second customer has an own session' );
+		same( 0, count( WC()->cart->get_cart() ), 'and an own empty cart' );
+		$stolen = multi3d_apply_cart_transfer( $order );
+		check( ! $stolen['ok'], 'another session cannot reuse the transfer' );
+
+		fresh_customer();
+		$missing = multi3d_apply_cart_transfer( cart_order( array( array( 'sku' => 'CB-BED-O-140X200-STANDARD', 'quantity' => 1 ), array( 'sku' => 'NO-SUCH-SKU', 'quantity' => 1 ) ) ) );
+		check( ! $missing['ok'], 'unknown SKU refuses the transfer' );
+		same( 0, count( WC()->cart->get_cart() ), 'and nothing was added' );
+		$GLOBALS['stub_refuse_add'] = array( 'CB-MAT-VS-140X200' );
+		$refused = multi3d_apply_cart_transfer( cart_order( array( array( 'sku' => 'CB-BED-O-140X200-STANDARD', 'quantity' => 1 ), array( 'sku' => 'CB-MAT-VS-140X200', 'quantity' => 1 ) ) ) );
+		unset( $GLOBALS['stub_refuse_add'] );
+		check( ! $refused['ok'], 'WooCommerce refusing a line fails the transfer' );
+		same( 0, count( WC()->cart->get_cart() ), 'lines already added are removed again' );
+	}
+);
+
+test(
+	'stock is checked for the total quantity, including what is already in the cart',
+	function () {
+		fresh_customer();
+		$four = multi3d_apply_cart_transfer( cart_order( array( array( 'sku' => 'KC-HANDLE-KNOB', 'quantity' => 4 ) ) ) );
+		check( $four['ok'], '4 of 6 added' );
+		$three = multi3d_apply_cart_transfer( cart_order( array( array( 'sku' => 'KC-HANDLE-KNOB', 'quantity' => 3 ) ) ) );
+		check( ! $three['ok'], '4 in cart + 3 more exceeds 6' );
+		check( false !== strpos( implode( ' ', $three['errors'] ), '7 required' ), 'message names the total' );
+		same( 1, count( WC()->cart->get_cart() ), 'cart unchanged' );
+	}
+);
+
+test(
+	'configurator metadata stays only on complete, unmodified modules; standalone purchases stay possible',
+	function () {
+		fresh_customer();
+		multi3d_apply_cart_transfer( cart_order( array( array( 'sku' => 'CB-BED-O-140X200-STANDARD', 'quantity' => 1 ), array( 'sku' => 'CB-MAT-VS-140X200', 'quantity' => 1 ) ) ) );
+		// A standalone purchase of the same product: allowed, without configurator data.
+		check( (bool) WC()->cart->add_to_cart( 166, 1 ), 'standalone add allowed' );
+		// A forged configurator line through an API (no valid seal).
+		WC()->cart->add_to_cart( 134, 1, 0, array(), array( 'multi3d' => array( 'module_id' => 'forged', 'transfer_id' => multi3d_uuid4(), 'lines' => 1, 'token' => str_repeat( 'a', 64 ) ) ) );
+		multi3d_enforce_cart_integrity( WC()->cart );
+		$sealed = array_filter( WC()->cart->get_cart(), 'multi3d_line_is_sealed' );
+		same( 2, count( $sealed ), 'only the two transferred lines are configurator lines' );
+		$keys = array_keys( $sealed );
+		WC()->cart->cart_contents[ $keys[0] ]['quantity'] = 5;
+		multi3d_enforce_cart_integrity( WC()->cart );
+		same( 0, count( array_filter( WC()->cart->get_cart(), fn( $i ) => isset( $i['multi3d'] ) ) ), 'a changed quantity drops the metadata of the whole module' );
+		same( 4, count( WC()->cart->get_cart() ), 'the products remain in the cart as ordinary items' );
+
+		fresh_customer();
+		$r = multi3d_apply_cart_transfer( cart_order( array( array( 'sku' => 'CB-BED-O-140X200-STANDARD', 'quantity' => 1 ), array( 'sku' => 'CB-MAT-VS-140X200', 'quantity' => 1 ) ) ) );
+		WC()->cart->remove_cart_item( $r['keys'][0] );
+		same( 0, count( WC()->cart->get_cart() ), 'removing one line removes the whole configured module' );
+	}
+);
+
+test(
+	'sales enquiries are stored, e-mailed once per idempotency key and only for the owning session',
+	function () use ( $A ) {
+		global $wpdb;
+		update_option( 'admin_email', 'shop-admin@example.com' );
+		$key  = multi3d_uuid4();
+		$body = array(
+			'idempotency_key' => $key,
+			'contact'         => array( 'name' => 'Jan Kowalski', 'email' => 'jan@example.com', 'phone' => '600000000' ),
+			'share'           => array( 'token_hash' => hash( 'sha256', token() ), 'snapshot' => snapshot_json(), 'schema_version' => 1 ),
+			'text'            => "Zapytanie\nOferta: {{quote}}",
+			'decision'        => 'sales',
+		);
+		$before = count( $wpdb->get_results( 'SELECT id FROM stub_mail' ) );
+		$first  = call( 'POST', '/multi3d/v1/enquiries', $A, $body );
+		same( 201, $first->get_status(), 'enquiry accepted' );
+		check( (bool) preg_match( '/^ZP-\d{8}-[A-Z0-9-]{6}$/', $first->get_data()['number'] ), 'enquiry number' );
+		$mail = $wpdb->get_results( 'SELECT recipient, subject, body FROM stub_mail ORDER BY id' );
+		same( $before + 1, count( $mail ), 'one e-mail' );
+		$last = end( $mail );
+		same( get_option( 'admin_email' ), $last['recipient'], 'without MULTI3D_SALES_EMAIL the site administrator receives it' );
+		check( false !== strpos( $last['body'], 'Oferta: —' ), 'no quotation reference without an owned quotation' );
+		$again = call( 'POST', '/multi3d/v1/enquiries', $A, $body );
+		same( array( 200, true ), array( $again->get_status(), $again->get_data()['duplicate'] ), 'retry returns the first enquiry' );
+		same( $before + 1, count( $wpdb->get_results( 'SELECT id FROM stub_mail' ) ), 'no second e-mail' );
+		same( 401, call( 'POST', '/multi3d/v1/enquiries', '', $body )->get_status(), 'a session is required' );
+		$bad          = $body;
+		$bad['idempotency_key']     = multi3d_uuid4();
+		$bad['contact']['email']    = 'nope';
+		same( 422, call( 'POST', '/multi3d/v1/enquiries', $A, $bad )->get_status(), 'invalid contact refused' );
 	}
 );
 

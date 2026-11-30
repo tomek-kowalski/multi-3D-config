@@ -49,8 +49,7 @@ function quote() {
     a = r.value.arrangement;
   }
   const prices: PriceLookup = {
-    byId: new Map([[4000, { amount: 10390, currency: "PLN" }]]),
-    bySku: new Map(),
+    bySku: new Map([["CB-BED-O-140X200-STANDARD", { amount: 7390, currency: "PLN" }]]),
   };
   const q = buildQuote(a, prices, { number: "OF-20261124-ŁÓDŹ".replace("ŁÓDŹ", "ABCD"), createdAt: new Date("2026-11-24T10:00:00Z") });
   if (!q.ok) throw new Error();
@@ -82,7 +81,7 @@ describe("quotation PDF", () => {
     expect(text).toContain("24 listopada 2026");
     expect(text).toContain("Szafka modułowa");
     expect(text).toContain("ClickBed O");
-    expect(text).toMatch(/10\s?390,00\s?zł/);
+    expect(text).toMatch(/7\s?390,00\s?zł/);
     expect(text).toContain("cena do potwierdzenia"); // the cabinet had no shop price
     expect(text).toContain("Razem");
     expect(text).toContain("Wykończenie korpusu: Dąb naturalny"); // localized finish, not the raw id

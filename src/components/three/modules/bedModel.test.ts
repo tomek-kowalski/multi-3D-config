@@ -99,17 +99,15 @@ describe("mattress selection per bed", () => {
     expect(bedNodeVisible("unfolded:mattress", "unfolded", second.mattress)).toBe(false);
   });
 
-  it("persists in saved configurations and in the order data (WooCommerce mattress field)", () => {
+  it("persists in saved configurations and in the order data (mattress SKU)", () => {
     const a = twoBeds();
     const reloaded = unwrap(importArrangementJson(exportArrangementJson(a)));
     expect(reloaded.modules.map((m) => (m.configuration as BedConfiguration).mattress)).toEqual([true, false]);
     const order = unwrap(buildOrder(reloaded));
-    const fields = order.modules.map((m) => (m.items[0].kind === "product-options" ? m.items[0].fields : {}));
-    const options = getBedOptions(4000);
-    const mattressField = options.sizes.find((s) => s.key === "140x200")!.mattressField!;
-    expect(fields[0][mattressField]).toBe(options.mattress!.values.tak);
-    expect(fields[0][options.firmness!.field]).toBe("H4_1");
-    expect(fields[1][mattressField]).toBe(options.mattress!.values.nie);
+    const skus = order.modules.map((m) => m.items.map((i) => i.sku));
+    expect(skus[0]).toContain("CB-MAT-VS-140X200");
+    expect(order.modules[0].items.find((i) => i.sku === "CB-MAT-VS-140X200")?.note).toBe("H4");
+    expect(skus[1]).not.toContain("CB-MAT-VS-140X200");
     expect(order.modules[0].summary.find((r) => r.labelKey === "summary.mattress")?.value).toBe("Velora Silver H4");
   });
 });

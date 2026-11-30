@@ -132,8 +132,8 @@ export interface ArrangementState {
   /** Discards the proposal; the module keeps the position the customer gave it. */
   rejectDocking: () => void;
 
-  addModule: (typeId: FurnitureTypeId) => ActionResult;
-  addModuleNextTo: (typeId: FurnitureTypeId, side: Side) => ActionResult;
+  addModule: (typeId: FurnitureTypeId, product?: ops.ProductChoice) => ActionResult;
+  addModuleNextTo: (typeId: FurnitureTypeId, side: Side, product?: ops.ProductChoice) => ActionResult;
   duplicateSelected: (side: Side) => ActionResult;
   removeModule: (id: ModuleId) => ActionResult;
   setPlacement: (id: ModuleId, patch: Partial<Placement>) => ActionResult;
@@ -325,11 +325,11 @@ export const useArrangementStore = create<ArrangementState>()((set, get) => {
     },
     rejectDocking: () => set({ dockingProposal: null }),
 
-    addModule: (typeId) => apply(ops.addModule(get().arrangement, typeId), selectAdded),
-    addModuleNextTo: (typeId, side) => {
+    addModule: (typeId, product) => apply(ops.addModule(get().arrangement, typeId, product?.configuration, product?.productSku), selectAdded),
+    addModuleNextTo: (typeId, side, product) => {
       const { selectedModuleId } = get();
       if (!selectedModuleId) return { ok: false, issues: [{ code: "no_selection" }] };
-      return apply(ops.addModuleNextTo(get().arrangement, selectedModuleId, typeId, side), selectAdded);
+      return apply(ops.addModuleNextTo(get().arrangement, selectedModuleId, typeId, side, product), selectAdded);
     },
     duplicateSelected: (side) => {
       const { selectedModuleId } = get();

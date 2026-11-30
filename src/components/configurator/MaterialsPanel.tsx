@@ -5,6 +5,7 @@ import { getMaterial, MATERIAL_CATALOG, type MaterialSlot } from "@/domain/furni
 import type { CabinetConfiguration } from "@/domain/furniture/types";
 import { useConfiguratorStore } from "@/store/useConfiguratorStore";
 import { CheckIcon } from "./SectionHeading";
+import { ItemPrice } from "@/components/room/ItemPrice";
 import { useT, type Translate } from "@/i18n";
 
 interface SlotDefinition {
@@ -42,7 +43,10 @@ function MaterialSelector({ slot, isAvailable }: SlotDefinition) {
     <fieldset disabled={disabled} aria-describedby={disabled ? hintId : undefined} className="group space-y-2.5">
       <legend className="flex w-full items-baseline justify-between gap-3">
         <span className="text-sm font-medium text-stone-800 group-disabled:text-stone-400">{label}</span>
-        <span className="text-xs text-stone-500 group-disabled:text-stone-400">{t(`material.${getMaterial(selectedId).id}`)}</span>
+        <span className="flex items-baseline gap-2 text-xs text-stone-500 group-disabled:text-stone-400">
+          {t(`material.${getMaterial(selectedId).id}`)}
+          <ItemPrice group={`material.${slot}`} />
+        </span>
       </legend>
 
       <div className="grid grid-cols-4 gap-2">

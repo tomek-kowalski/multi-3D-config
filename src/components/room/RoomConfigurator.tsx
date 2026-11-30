@@ -12,6 +12,8 @@ import { ArrangementPanel, typeName } from "./ArrangementPanel";
 import { ModulePanel } from "./ModulePanel";
 import { FurnitureContextMenu } from "./FurnitureContextMenu";
 import { OrderDialog } from "./OrderDialog";
+import { LivePrice } from "./LivePrice";
+import { bindLivePricing } from "@/store/usePricingStore";
 import { SharedLinkLoader } from "./SharedLinkLoader";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { ActionNotice, CollisionNotes, DockingPrompt, ViewOverlay } from "./ViewOverlay";
@@ -159,9 +161,15 @@ export function RoomConfigurator() {
     useArrangementStore.getState().hydrate();
     const stopPersisting = persistArrangement();
     const unbind = bindCabinetSession();
+    // Live prices follow the arrangement; only commercial changes reach the server (usePricingStore).
+    const stopPricing = bindLivePricing(
+      (listener) => useArrangementStore.subscribe((state, previous) => state.arrangement !== previous.arrangement && listener(state.arrangement)),
+      useArrangementStore.getState().arrangement,
+    );
     return () => {
       stopPersisting();
       unbind();
+      stopPricing();
     };
   }, []);
 
@@ -207,7 +215,7 @@ export function RoomConfigurator() {
       )}
 
       <aside
-        className={`flex w-full shrink-0 flex-col overflow-hidden border-stone-200 bg-white transition-[width] duration-200 ease-out lg:h-full lg:border-l ${
+        className={`flex w-full shrink-0 flex-col border-stone-200 bg-white transition-[width] duration-200 ease-out lg:h-full lg:overflow-hidden lg:border-l ${
           collapsed ? "border-t lg:w-0 lg:border-l-0" : "border-t lg:w-[420px] lg:border-t-0"
         }`}
       >
@@ -229,6 +237,8 @@ export function RoomConfigurator() {
           {activeMenu === "arrangement" && <ArrangementPanel />}
           {activeMenu === "module" && <ModulePanel />}
         </div>
+
+        <LivePrice />
 
         <footer className="space-y-2 border-t border-stone-200 px-6 py-4">
           <WorkspaceActions />

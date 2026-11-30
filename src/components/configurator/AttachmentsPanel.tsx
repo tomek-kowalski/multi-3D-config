@@ -32,6 +32,7 @@ import { useCabinetText, type CabinetMessage } from "@/i18n/cabinet";
 import { useConfiguratorStore, type CommitResult } from "@/store/useConfiguratorStore";
 import { usePreviewStore } from "@/store/usePreviewStore";
 import { DimensionField } from "./DimensionField";
+import { ItemPriceRow } from "@/components/room/ItemPrice";
 import { CheckIcon, ErrorList, SectionHeading } from "./SectionHeading";
 import { compartmentLabel } from "./StructurePanel";
 
@@ -639,6 +640,9 @@ export function AttachmentsPanel() {
           </button>
         )}
       </div>
+      <ItemPriceRow label={t("price.item.doors")} group="doors" />
+      <ItemPriceRow label={t("price.item.drawers")} group="drawers" />
+      <ItemPriceRow label={t("price.item.handles")} group="handles" />
 
       {!layout ? (
         <p className="text-xs text-stone-500">{t("cab.selectToAddFronts")}</p>

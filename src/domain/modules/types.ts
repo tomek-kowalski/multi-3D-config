@@ -16,10 +16,14 @@ export interface ModuleFootprint {
   readonly height: Millimeters;
 }
 
-/** How the module is identified in WooCommerce (see src/domain/commerce). */
-export type ProductReference =
-  | { readonly kind: "product"; readonly productId: number; readonly url?: string }
-  | { readonly kind: "sku-bundle"; readonly skus: readonly string[] };
+/** The WooCommerce component products (SKUs) one configured module is ordered as (src/domain/commerce). */
+export type ProductReference = { readonly kind: "sku-bundle"; readonly skus: readonly string[] };
+
+/** A confirmation the customer must give before this furniture can be ordered (e.g. delivery terms). */
+export interface OrderConfirmation {
+  readonly id: string;
+  readonly label: string;
+}
 
 /** A labelled summary row for order review, e.g. ["size", "140 x 200"]. Labels are i18n keys. */
 export interface ConfigurationSummaryRow {
@@ -67,6 +71,8 @@ export interface FurnitureTypeDefinition<C = unknown> {
    */
   readonly wallMounting?: { readonly face: "back"; readonly source: string };
   summary(configuration: C): readonly ConfigurationSummaryRow[];
+  /** Confirmations required before ordering (none when absent). */
+  confirmations?(configuration: C): readonly OrderConfirmation[];
 }
 
 /** One placed piece of furniture. Every instance owns its configuration; nothing is shared. */
@@ -77,4 +83,10 @@ export interface ModuleInstance<C = unknown> {
   readonly placement: Placement;
   /** The state shown in the scene (and checked for collisions). */
   readonly state: OperationalStateId;
+  /**
+   * SKU of the WooCommerce main product this module was configured as (its commercial identity: name,
+   * images, category). Several products may share one configuration template (`typeId`). Absent for
+   * modules created without a shop catalog (development) and in documents saved before this field.
+   */
+  readonly productSku?: string;
 }

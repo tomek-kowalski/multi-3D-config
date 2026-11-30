@@ -5,6 +5,7 @@ import { create } from "zustand";
 import type { Issue } from "@/domain/shared/issues";
 import { en } from "./messages/en";
 import { pl, type MessageKey } from "./messages/pl";
+export type { MessageKey };
 
 /**
  * Localization. Polish is the default; English is selectable. Every user-facing string of the

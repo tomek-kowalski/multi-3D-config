@@ -19,7 +19,7 @@ export type BffAnswer = { readonly status: number; readonly data: Record<string,
 export async function bffRequest(
   client: BffClient,
   path: string,
-  init: { method: "GET" | "POST" | "PUT"; json?: unknown; body?: Blob | Uint8Array; contentType?: string },
+  init: { method: "GET" | "POST" | "PUT"; json?: unknown; body?: Blob | Uint8Array; contentType?: string; signal?: AbortSignal },
 ): Promise<BffAnswer> {
   const headers: Record<string, string> = { [CSRF_HEADER]: "1" };
   let body: BodyInit | undefined;
@@ -32,8 +32,9 @@ export async function bffRequest(
   }
   let response: Response;
   try {
-    response = await client.fetch(`${client.baseUrl}${path}`, { method: init.method, headers, body, credentials: "same-origin", cache: "no-store" });
-  } catch {
+    response = await client.fetch(`${client.baseUrl}${path}`, { method: init.method, headers, body, credentials: "same-origin", cache: "no-store", signal: init.signal });
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
     return { status: 0, data: null };
   }
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;

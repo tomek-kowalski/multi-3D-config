@@ -5,6 +5,7 @@ import { useConfiguratorStore, type RejectionSource } from "@/store/useConfigura
 import { NumericFieldControl } from "./DimensionField";
 import { useT } from "@/i18n";
 import { ErrorList, SectionHeading } from "./SectionHeading";
+import { ItemPrice } from "@/components/room/ItemPrice";
 
 interface ComponentToggleProps {
   id: string;
@@ -14,9 +15,11 @@ interface ComponentToggleProps {
   onChange: (checked: boolean) => void;
   source: RejectionSource;
   children: ReactNode;
+  /** Price group of the component (shown while it is selected). */
+  priceGroup: string;
 }
 
-function ComponentToggle({ id, label, description, checked, onChange, source, children }: ComponentToggleProps) {
+function ComponentToggle({ id, label, description, checked, onChange, source, children, priceGroup }: ComponentToggleProps) {
   const rejection = useConfiguratorStore((state) => (state.rejection?.source === source ? state.rejection : null));
 
   return (
@@ -25,7 +28,10 @@ function ComponentToggle({ id, label, description, checked, onChange, source, ch
     >
       <label htmlFor={id} className="flex cursor-pointer items-start justify-between gap-4">
         <span>
-          <span className="block text-sm font-medium text-stone-800">{label}</span>
+          <span className="flex items-baseline gap-2 text-sm font-medium text-stone-800">
+            {label}
+            <ItemPrice group={priceGroup} />
+          </span>
           <span className="block text-xs text-stone-500">{description}</span>
         </span>
         <input
@@ -61,6 +67,7 @@ export function ConstructionPanel() {
         checked={backPanelEnabled}
         onChange={setBackPanelEnabled}
         source="backPanel"
+        priceGroup="backPanel"
       >
         <NumericFieldControl field="backPanel.thickness" label={t("cabinetField.backPanel.thickness")} sliderStep={1} />
       </ComponentToggle>
@@ -72,6 +79,7 @@ export function ConstructionPanel() {
         checked={plinthEnabled}
         onChange={setPlinthEnabled}
         source="plinth"
+        priceGroup="plinth"
       >
         <NumericFieldControl field="plinth.height" label={t("cabinetField.plinth.height")} sliderStep={5} />
         <NumericFieldControl field="plinth.setback" label={t("cabinetField.plinth.setback")} sliderStep={5} />
