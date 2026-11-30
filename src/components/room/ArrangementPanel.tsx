@@ -6,6 +6,7 @@ import { detectCollisions, issuesForModule, type CollisionIssue } from "@/domain
 import { DOCKING_GAP_MM } from "@/domain/arrangement/docking";
 import { moduleFootprint } from "@/domain/arrangement/spatial";
 import { getFurnitureType, listFurnitureTypes } from "@/domain/modules/registry";
+import type { Arrangement } from "@/domain/arrangement/types";
 import type { ModuleInstance } from "@/domain/modules/types";
 import { WALL_IDS, WALL_LETTERS } from "@/domain/room/types";
 import {
@@ -155,8 +156,12 @@ function SelectedModuleControls({ module, collisions }: { module: ModuleInstance
   const t = useT();
   const modules = useArrangementStore((s) => s.arrangement.modules);
   const room = useArrangementStore((s) => s.arrangement.room);
+  const arrangement = useArrangementStore((s) => s.arrangement);
   const store = useArrangementStore.getState;
-  const [issues, setIssues] = useState<readonly Issue[]>([]);
+  // The result of the last action, valid only for the arrangement it was computed on: once anything
+  // moves or changes (drag, docking, another edit), an old "no space" notice no longer describes the scene.
+  const [result, setResult] = useState<{ issues: readonly Issue[]; for: Arrangement | null }>({ issues: [], for: null });
+  const issues = result.for === arrangement ? result.issues : [];
   const catalog = useShopCatalogStore((s) => s.bySku);
   // "Add next to": the shop's configurable products seen in the picker; templates only without a shop.
   const nextOptions = useMemo(
@@ -178,7 +183,7 @@ function SelectedModuleControls({ module, collisions }: { module: ModuleInstance
   const type = getFurnitureType(module.typeId);
   const footprint = type.footprint(module.configuration);
   const states = type.states(module.configuration);
-  const run = (r: ActionResult) => setIssues(issuesOf(r));
+  const run = (r: ActionResult) => setResult({ issues: issuesOf(r), for: store().arrangement });
   const own = issuesForModule(collisions, module.id);
   const place = (key: "x" | "y" | "z" | "rotationDeg") => (v: number) => {
     const result = store().setPlacement(module.id, { [key]: v });
@@ -360,7 +365,7 @@ export function ArrangementPanel() {
   const selected = arrangement.modules.find((m) => m.id === selectedId);
   return (
     <div className="space-y-8">
-      {selected && <SelectedModuleControls module={selected} collisions={collisions} />}
+      {selected && <SelectedModuleControls key={selected.id} module={selected} collisions={collisions} />}
       <ModuleList collisions={collisions} />
       <DockingSetting />
       <ProductCatalog />
