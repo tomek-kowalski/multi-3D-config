@@ -1,4 +1,5 @@
 import type { Arrangement } from "@/domain/arrangement/types";
+import type { EnhancementOptions } from "@/domain/visualization/enhancement";
 import { toArrangementDocument } from "@/domain/serialization/arrangementJson";
 import type { PhotoMode } from "./capabilities";
 import type { PhotoProgress, RenderedPhoto } from "./photoEngine";
@@ -9,6 +10,18 @@ import { RENDERING_FINGERPRINT } from "./renderingFingerprint";
 export interface PhotoRequest {
   /** Number of views (1–3): front-right, front-left, front. */
   readonly count: 1 | 2 | 3;
+  /**
+   * Only this camera view (the quotation gallery adds one chosen shot at a time); `count` is then
+   * ignored. Absent: the `count` least occluded views.
+   */
+  readonly view?: PhotoViewId;
+  /** A complementary coverage view framed on these modules (planCoverage); `count` and `view` are then ignored. */
+  readonly coverage?: { readonly moduleIds: readonly string[]; readonly azimuthDeg: number; readonly elevationDeg: number };
+  /**
+   * Exactly this camera (metres, room frame; vertical FOV in degrees): the reference rendering of an AI
+   * photograph from the scene camera it was generated for. `count`, `view` and `coverage` are then ignored.
+   */
+  readonly camera?: { readonly position: readonly number[]; readonly target: readonly number[]; readonly fov: number };
   /** quality "auto" (the default): chosen per device from measured performance (capabilities.ts). */
   readonly settings?: Partial<Omit<PhotoSettings, "quality">> & { readonly quality?: PhotoQualityRequest };
   readonly signal?: AbortSignal;
@@ -66,6 +79,39 @@ export interface RenderingMetadata {
    * quotation so the record explains its note: decors without a catalog swatch, failed image loads.
    */
   readonly appearance?: { readonly unavailable: readonly string[]; readonly failed: readonly string[] };
+  /** Quotation gallery image id (absent: a rendering made before the gallery existed). */
+  readonly galleryId?: string;
+  /**
+   * How the gallery image was made: "rendering" — this rendering itself; "ai" — an AI enhancement of
+   * this rendering (the fields above then describe the source rendering). Absent: "rendering".
+   */
+  readonly source?: "rendering" | "ai";
+  /**
+   * Only for source "ai": the generation receipt and its bindings. The fields above describe the source
+   * rendering the enhancement was made from.
+   */
+  readonly enhancement?: {
+    readonly options: EnhancementOptions;
+    readonly provider: string;
+    readonly model: string | null;
+    readonly width: number;
+    readonly height: number;
+    /** Ledger id of the paid generation (verified by the shop when the quotation is stored). */
+    readonly receiptId?: string;
+    /** SHA-256 of the enhanced PNG as returned by the provider. */
+    readonly imageHash?: string;
+    /** SHA-256 of the source PNG that was sent, and the gallery id of that source image. */
+    readonly sourceHash?: string;
+    readonly sourceGalleryId?: string;
+    readonly arrangementSha256?: string;
+    readonly promptVersion?: string;
+    readonly contextHash?: string;
+    readonly preset?: string;
+    /** Calculated from reported usage (µUSD); null: unknown. Not a provider invoice. */
+    readonly costMicro?: number | null;
+  };
+  /** Only for source "ai": the customer's review. Only "accepted" images may appear in a quotation. */
+  readonly review?: "pending" | "accepted" | "rejected";
 }
 
 export function renderingMetadata(photo: RenderedPhoto): RenderingMetadata {
@@ -100,7 +146,7 @@ export function configurationKey(arrangement: Arrangement): string {
   return JSON.stringify(toArrangementDocument(arrangement));
 }
 
-export function photoCacheKey(configuration: string, settings: PhotoSettings, view: PhotoViewId): string {
+export function photoCacheKey(configuration: string, settings: PhotoSettings, view: string): string {
   return `${configuration}#${settingsKey(settings)}#${RENDERING_FINGERPRINT}#${view}`;
 }
 

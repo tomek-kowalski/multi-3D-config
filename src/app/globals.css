@@ -24,3 +24,32 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/*
+ * Skeleton shimmer of a photograph being generated: one translated gradient (compositor-only, no layout or
+ * paint per frame), off when the user prefers reduced motion.
+ */
+.m3d-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.m3d-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.55), transparent);
+  animation: m3d-shimmer 1.6s ease-in-out infinite;
+  will-change: transform;
+}
+@keyframes m3d-shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .m3d-shimmer::after {
+    animation: none;
+    display: none;
+  }
+}

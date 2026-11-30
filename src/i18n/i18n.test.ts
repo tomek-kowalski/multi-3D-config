@@ -6,6 +6,8 @@ import { MATERIAL_CATALOG, MATERIAL_SLOTS } from "@/domain/furniture/materials";
 import { HANDLE_TYPES, HARDWARE_FINISHES } from "@/domain/hardware/catalog";
 import { listFurnitureTypes } from "@/domain/modules/registry";
 import { WALL_IDS } from "@/domain/room/types";
+import { PHOTO_VIEWS } from "@/components/three/photo/photoCamera";
+import { ENHANCEMENT_CHOICES } from "@/domain/visualization/enhancement";
 import { DEFAULT_LOCALE, formatIssue, isMessageKey, translate, useLocaleStore } from "./index";
 import { en } from "./messages/en";
 import { pl } from "./messages/pl";
@@ -59,6 +61,9 @@ describe("localization", () => {
       ...BED_PRODUCTS.flatMap((p) => getBedOptions(p.productId).addons.map((a) => `addon.${a.id}`)),
       ...["W", "H", "D", "DU", "HU", "HM", "HD", "DD", "WD"].map((k) => `bedSpec.${k}`),
       ...["width", "height", "depth", "panelThickness", "backPanel.thickness", "plinth.height", "plinth.setback"].map((f) => `cabinetField.${f}`),
+      // Quotation gallery: camera views and every AI enhancement option.
+      ...["auto", ...PHOTO_VIEWS.map((v) => v.id)].map((v) => `gallery.view.${v}`),
+      ...Object.entries(ENHANCEMENT_CHOICES).flatMap(([field, values]) => [`gallery.${field}`, ...values.map((v) => `gallery.${field}.${v}`)]),
     ];
     expect(keys.filter((k) => !isMessageKey(k))).toEqual([]);
   });

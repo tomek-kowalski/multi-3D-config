@@ -6,12 +6,12 @@ import { detectCollisions } from "@/domain/arrangement/collisions";
 import { LOCALES, useLocaleStore, useLocaleSync, useT } from "@/i18n";
 import { bindCabinetSession } from "@/store/cabinetSession";
 import { persistArrangement, useArrangementStore, type MenuId } from "@/store/useArrangementStore";
-import { primaryButtonClass } from "@/components/ui/fields";
+import { buttonClass, primaryButtonClass } from "@/components/ui/fields";
 import { WallLabelOverlay } from "@/components/three/room/WallLabels";
 import { ArrangementPanel, typeName } from "./ArrangementPanel";
 import { ModulePanel } from "./ModulePanel";
 import { FurnitureContextMenu } from "./FurnitureContextMenu";
-import { OrderDialog } from "./OrderDialog";
+import { OrderDialog, type OrderDialogTab } from "./OrderDialog";
 import { LivePrice } from "./LivePrice";
 import { bindLivePricing } from "@/store/usePricingStore";
 import { SharedLinkLoader } from "./SharedLinkLoader";
@@ -154,7 +154,8 @@ export function RoomConfigurator() {
   const collapsed = useArrangementStore((s) => s.menuCollapsed);
   const desktop = useDesktopLayout();
   const arrangement = useArrangementStore((s) => s.arrangement);
-  const [ordering, setOrdering] = useState(false);
+  // The quotation / order dialog and the tab it opens on ("Oferta" → quotation, "Zamówienie" → ordering).
+  const [dialogTab, setDialogTab] = useState<OrderDialogTab | null>(null);
   const conflicts = useMemo(() => detectCollisions(arrangement).length, [arrangement]);
 
   useEffect(() => {
@@ -245,13 +246,18 @@ export function RoomConfigurator() {
           <p className={`text-xs ${conflicts > 0 ? "text-red-700" : "text-stone-500"}`}>
             {conflicts > 0 ? t("footer.conflicts", { count: conflicts }) : t("footer.noConflicts", { count: arrangement.modules.length })}
           </p>
-          <button type="button" className={`${primaryButtonClass} w-full`} disabled={arrangement.modules.length === 0} onClick={() => setOrdering(true)}>
-            {t("footer.order")}
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className={`${buttonClass} w-full`} disabled={arrangement.modules.length === 0} onClick={() => setDialogTab("quote")}>
+              {t("footer.quote")}
+            </button>
+            <button type="button" className={`${primaryButtonClass} w-full`} disabled={arrangement.modules.length === 0} onClick={() => setDialogTab("arrangement")}>
+              {t("footer.order")}
+            </button>
+          </div>
         </footer>
         </div>
       </aside>
-      {ordering && <OrderDialog onClose={() => setOrdering(false)} />}
+      {dialogTab && <OrderDialog initialTab={dialogTab} onClose={() => setDialogTab(null)} />}
     </div>
   );
 }

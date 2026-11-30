@@ -5,6 +5,9 @@ import type { Vec3 } from "@/domain/sharing/snapshot";
  * applied when a shared configuration is opened. Registered by the mounted 3D view; a view requested
  * before the view is mounted is applied when it mounts (instead of the default framing).
  */
+/** Vertical field of view of the interactive room camera (degrees). */
+export const VIEWPORT_FOV_DEG = 40;
+
 export interface CameraView {
   readonly position: Vec3;
   readonly target: Vec3;

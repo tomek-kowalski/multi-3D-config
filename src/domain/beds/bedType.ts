@@ -153,6 +153,31 @@ export function createBedType(product: (typeof BED_PRODUCTS)[number]): Furniture
       for (const addon of options.addons) rows.push({ labelKey: `addon.${addon.id}`, value: c.addons[addon.id] ? "✓" : "—" });
       return rows;
     },
+    commercialFacts: (c) => {
+      const front = findDecor(options, c.decorCategory, c.frontDecor);
+      const body = findDecor(options, c.decorCategory, c.bodyDecor);
+      const category = options.categories.find((cat) => cat.id === c.decorCategory);
+      const decorText = (d: typeof front) => (d ? `${d.code} ${d.structure} ${d.name}`.replace(/\s+/g, " ").trim() : null);
+      // The shop's global attributes of the bed product (docs/import/woocommerce-clickbed-products-import.csv);
+      // pa_model is the WooCommerce product name, resolved by the server from the catalog.
+      const attributes: Record<string, string | null> = {
+        "pa_rozmiar-materaca-cm": options.sizes.find((s) => s.key === c.size)?.label ?? null,
+        "pa_grupa-dekoru": category?.label ?? null,
+        "pa_kolor-frontu": decorText(front),
+        "pa_kolor-obudowy": decorText(body),
+      };
+      if (c.mattress) attributes.pa_twardosc = c.firmness;
+      const decor = (slot: string, id: string, d: typeof front) => ({ slot, id, name: d?.name ?? null, code: d?.code ?? null });
+      const components: { kind: string; count: number; detail?: string }[] = [];
+      if (c.mattress) components.push({ kind: "mattress", count: 1, detail: `Velora Silver, ${c.size}${c.firmness ? `, ${c.firmness}` : ""}` });
+      for (const addon of options.addons) if (c.addons[addon.id]) components.push({ kind: `add-on ${addon.id}`, count: 1, detail: addon.label });
+      return {
+        attributes,
+        materials: [decor("front", c.frontDecor, front), decor("body", c.bodyDecor, body)],
+        hardware: [],
+        components,
+      };
+    },
   };
 }
 

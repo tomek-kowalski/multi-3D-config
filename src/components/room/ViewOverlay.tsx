@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { detectCollisions } from "@/domain/arrangement/collisions";
 import { formatIssue, useT, type Translate } from "@/i18n";
 import type { Issue } from "@/domain/shared/issues";
@@ -10,8 +10,6 @@ import { useArrangementStore } from "@/store/useArrangementStore";
 import { buttonClass, primaryButtonClass } from "@/components/ui/fields";
 import { describeCollision, stateName, typeName } from "./ArrangementPanel";
 import { WALL_LETTERS } from "@/domain/room/types";
-import { prewarmPhotoRenderer } from "@/components/three/photo/photoService";
-import { PhotoPreview } from "./PhotoPreview";
 import { RoomDimensions, SpacePanel } from "./SpacePanel";
 
 /** Logo asset, used unmodified (270 × 300 px); displayed at a responsive height, width from its ratio. */
@@ -62,7 +60,6 @@ export function ViewOverlay() {
   const hasSelection = useArrangementStore((s) => s.selectedModuleId !== null);
   const roomPanelOpen = useArrangementStore((s) => s.roomPanelOpen);
   const setRoomPanelOpen = useArrangementStore((s) => s.setRoomPanelOpen);
-  const [photoOpen, setPhotoOpen] = useState(false);
   // With the menu collapsed, its header card sits in the top-right corner (desktop): the controls go below it.
   const menuCollapsed = useArrangementStore((s) => s.menuCollapsed);
   return (
@@ -95,21 +92,8 @@ export function ViewOverlay() {
         >
           {t("view.roomDimensions")}
         </button>
-        <button
-          type="button"
-          className={overlayButton}
-          aria-haspopup="dialog"
-          data-render-image
-          // Prepare the renderer while the pointer is on its way to the click.
-          onPointerEnter={prewarmPhotoRenderer}
-          onFocus={prewarmPhotoRenderer}
-          onClick={() => setPhotoOpen(true)}
-        >
-          {t("photo.button")}
-        </button>
       </div>
       {roomPanelOpen && <RoomDimensionsPanel onClose={() => setRoomPanelOpen(false)} />}
-      {photoOpen && <PhotoPreview onClose={() => setPhotoOpen(false)} />}
     </>
   );
 }

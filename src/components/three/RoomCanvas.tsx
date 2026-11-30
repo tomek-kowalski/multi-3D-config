@@ -8,18 +8,18 @@ import { detectCollisions } from "@/domain/arrangement/collisions";
 import { placedCollisionBoxes } from "@/domain/arrangement/spatial";
 import { planBounds } from "@/domain/spatial/geometry";
 import { useArrangementStore } from "@/store/useArrangementStore";
-import { useConfiguratorStore } from "@/store/useConfiguratorStore";
 import { frameBox } from "./cameraFraming";
 import { MaterialRuntimeProvider, ROOM_LIGHTING, useViewportLighting } from "./materials/MaterialRuntime";
 import { StartupMarks } from "./materials/StartupMarks";
 import { DOCKING_PREVIEW_ID, DockingPreview, ModuleObject } from "./modules/ModuleObject";
 import { FurnitureOutlines } from "./modules/FurnitureOutlines";
+import { handleSceneMiss } from "./modules/sceneSelection";
 import { collidingModules, furnitureStatuses, openingStatuses } from "./modules/furnitureStatus";
 import { RoomModel } from "./room/RoomModel";
 import { WallLabelProjector } from "./room/WallLabels";
 import { PhotoRenderer } from "./photo/PhotoRenderer";
 import { mmToM } from "./units";
-import { registerViewCamera, takePendingCameraView } from "./viewCamera";
+import { registerViewCamera, takePendingCameraView, VIEWPORT_FOV_DEG } from "./viewCamera";
 
 type OrbitControlsImpl = ComponentRef<typeof OrbitControls>;
 
@@ -197,9 +197,9 @@ export function RoomCanvas() {
       frameloop="demand"
       dpr={[1, 2]}
       gl={{ toneMapping: NeutralToneMapping }}
-      camera={{ fov: 40, near: 0.05, far: 200, position: [6, 6, 8] }}
-      // Clicking empty space only clears the cabinet compartment selection; modules stay selected.
-      onPointerMissed={() => useConfiguratorStore.getState().selectCompartment(null)}
+      camera={{ fov: VIEWPORT_FOV_DEG, near: 0.05, far: 200, position: [6, 6, 8] }}
+      // Clicking empty space, the floor or a wall deselects the module (and the compartment).
+      onPointerMissed={handleSceneMiss}
       className="touch-none"
     >
       <color attach="background" args={[BACKGROUND_COLOR]} />

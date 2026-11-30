@@ -5,7 +5,10 @@ import { quoteRoute } from "@/server/quotes";
 
 type Params = { params: Promise<{ id: string }> };
 
-/** POST /api/quotes/{id}/email {email} — e-mails the stored PDF of this session's quotation (rate-limited). */
+/**
+ * POST /api/quotes/{id}/email {email} — e-mail delivery of this session's quotation, as a CONCEPT: WordPress
+ * registers it as an inquiry (delivery "email", with this address) but sends no message (rate-limited).
+ */
 export async function POST(request: NextRequest, { params }: Params) {
   const { id } = await params;
   return guarded(request, { session: "require" }, async (ctx) => {
@@ -15,6 +18,6 @@ export async function POST(request: NextRequest, { params }: Params) {
     const email = typeof body?.email === "string" ? body.email.trim() : "";
     if (!isValidEmail(email)) return errorJson("invalid_email", 422);
     const response = await ctx.wp({ method: "POST", route, json: { email } });
-    return relayJson(response, (b) => ({ sent: b.sent === true }));
+    return relayJson(response, (b) => ({ registered: b.registered === true, sent: false, concept: true }));
   });
 }

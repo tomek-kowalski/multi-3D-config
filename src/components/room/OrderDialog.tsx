@@ -14,6 +14,7 @@ import { buttonClass, IssueList, primaryButtonClass } from "@/components/ui/fiel
 import { QuotePanel } from "./QuotePanel";
 import { describeCollision, typeName } from "./ArrangementPanel";
 import { isCurrent, usePricingStore } from "@/store/usePricingStore";
+import { useQuoteGalleryStore } from "@/store/useQuoteGalleryStore";
 
 const AVAILABILITY_KEY: Readonly<Record<LineAvailability, MessageKey>> = {
   available: "availability.available",
@@ -50,17 +51,25 @@ function lineDetail(t: Translate, line: EvaluatedLine): string {
 
 type Submit = { kind: "idle" } | { kind: "busy" } | { kind: "error"; message: string } | { kind: "sent"; number: string | null };
 
+/** The dialog's tabs: "arrangement" — ordering (Zamówienie), "quote" — quotation (Oferta). */
+export type OrderDialogTab = "arrangement" | "quote";
+
 /**
- * Order summary of the complete arrangement: current WooCommerce gross prices and availability per
- * piece of furniture, then either the native WooCommerce cart (everything can be bought now) or the
- * sales department (something cannot). The configuration is never changed or reduced here.
+ * One dialog for the quotation ("Oferta") and the order ("Zamówienie"), opened on either tab by its own
+ * button. Ordering: current WooCommerce gross prices and availability per piece of furniture, then either
+ * the native WooCommerce cart (everything can be bought now) or the sales department (something cannot).
+ * The configuration is never changed or reduced here. The quotation gallery is kept outside the dialog,
+ * so it survives switching tabs.
  */
-export function OrderDialog({ onClose }: { onClose: () => void }) {
+export function OrderDialog({ onClose, initialTab = "arrangement" }: { onClose: () => void; initialTab?: OrderDialogTab }) {
   const t = useT();
   const locale = useLocaleStore((s) => s.locale);
   const arrangement = useArrangementStore((s) => s.arrangement);
   const catalog = useShopCatalogStore((s) => s.bySku);
-  const [tab, setTab] = useState<"arrangement" | "quote">("arrangement");
+  const [tab, setTab] = useState<OrderDialogTab>(initialTab);
+  // Closing the dialog stops a visualization still being generated.
+  useEffect(() => () => useQuoteGalleryStore.getState().job?.cancel(), []);
+  const title = t(tab === "quote" ? "quote.title" : "order.title");
   const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
   const [submit, setSubmit] = useState<Submit>({ kind: "idle" });
   const [enquiryOpen, setEnquiryOpen] = useState(false);
@@ -169,17 +178,21 @@ export function OrderDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="order-title" className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6" onClick={onClose}>
-      <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col rounded-t-2xl bg-white shadow-xl sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
+      <div
+        className={`flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-xl sm:rounded-2xl ${tab === "quote" ? "max-w-5xl" : "max-w-2xl"}`}
+        onClick={(e) => e.stopPropagation()}
+        data-dialog-tab={tab}
+      >
         <header className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
           <h2 id="order-title" className="text-lg font-semibold text-stone-900">
-            {t("order.title")}
+            {title}
           </h2>
           <button type="button" onClick={onClose} className="rounded-lg px-2 py-1 text-stone-500 hover:bg-stone-100" aria-label={t("common.close")}>
             ✕
           </button>
         </header>
 
-        <div role="tablist" aria-label={t("order.title")} className="grid grid-cols-2 border-b border-stone-200 text-sm font-semibold">
+        <div role="tablist" aria-label={title} className="grid grid-cols-2 border-b border-stone-200 text-sm font-semibold">
           {(
             [
               ["arrangement", t("order.scopeAll", { count: arrangement.modules.length })],

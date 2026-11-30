@@ -12,6 +12,7 @@ define( 'ABSPATH', __DIR__ . '/fake-wp/' );
 define( 'ARRAY_A', 'ARRAY_A' );
 define( 'HOUR_IN_SECONDS', 3600 );
 define( 'DAY_IN_SECONDS', 86400 );
+define( 'MINUTE_IN_SECONDS', 60 );
 if ( ! defined( 'MULTI3D_BFF_SECRET' ) ) {
 	define( 'MULTI3D_BFF_SECRET', getenv( 'MULTI3D_BFF_SECRET' ) ?: 'test-secret-test-secret-test-secret-0001' );
 }
@@ -249,8 +250,30 @@ function delete_transient( $name ) {
 
 function wp_insert_post( $post, $wp_error = false ) {
 	global $wpdb;
-	$wpdb->insert( 'wp_posts', array( 'post_type' => $post['post_type'], 'post_status' => $post['post_status'], 'post_title' => $post['post_title'], 'post_content' => $post['post_content'] ?? '' ) );
+	// Option stub_insert_post_fail = a post type: inserting that type fails (storage failure).
+	if ( get_option( 'stub_insert_post_fail' ) === $post['post_type'] ) {
+		return $wp_error ? new WP_Error( 'db_insert_error' ) : 0;
+	}
+	// Like WordPress: post data arrives slashed.
+	$wpdb->insert( 'wp_posts', array( 'post_type' => $post['post_type'], 'post_status' => $post['post_status'], 'post_title' => wp_unslash( $post['post_title'] ), 'post_content' => wp_unslash( $post['post_content'] ?? '' ) ) );
 	return (int) $wpdb->pdo->lastInsertId();
+}
+
+function wp_update_post( $post, $wp_error = false ) {
+	global $wpdb;
+	$fields = array();
+	foreach ( array( 'post_title', 'post_content', 'post_status' ) as $field ) {
+		if ( isset( $post[ $field ] ) ) {
+			$fields[ $field ] = wp_unslash( $post[ $field ] );
+		}
+	}
+	if ( get_option( 'stub_update_post_fail' ) || ! get_post_type( (int) $post['ID'] ) ) {
+		return $wp_error ? new WP_Error( 'update_failed' ) : 0;
+	}
+	if ( $fields ) {
+		$wpdb->update( 'wp_posts', $fields, array( 'ID' => (int) $post['ID'] ) );
+	}
+	return (int) $post['ID'];
 }
 
 function update_post_meta( $post_id, $key, $value ) {
@@ -706,11 +729,18 @@ function stub_catalog() {
 			166   => array( 'name' => 'Materac 140x200', 'sku' => 'CB-MAT-VS-140X200', 'price' => 240000, 'in_stock' => true ),
 			311   => array( 'name' => 'Uchwyt', 'sku' => 'KC-HANDLE', 'price' => 0, 'in_stock' => true, 'stock' => 6 ),
 			312   => array( 'name' => 'Uchwyt gałka', 'sku' => 'KC-HANDLE-KNOB', 'price' => 400, 'in_stock' => true, 'parent' => 311, 'stock' => 6, 'stock_owner' => 311 ),
+			// Cabinet components the e2e arrangements order (src/domain/commerce/cabinetSkus.ts).
+			401   => array( 'name' => 'Kolor: dąb naturalny', 'sku' => 'KC-COLOR-NATURAL-OAK', 'price' => 0, 'in_stock' => true ),
+			402   => array( 'name' => 'Bok szafki', 'sku' => 'KC-SIDE-T16-18-H1201-2000-W300-800', 'price' => 18000, 'in_stock' => true ),
+			403   => array( 'name' => 'Wieniec górny/dolny', 'sku' => 'KC-TOP-BOTTOM-T16-18-W300-800-D401-600', 'price' => 12000, 'in_stock' => true ),
 		),
 		'skus' => array(
 			'CB-BED-O-140X200-STANDARD' => array( 'id' => 134 ),
 			'CB-MAT-VS-140X200'         => array( 'id' => 166 ),
 			'KC-HANDLE-KNOB'            => array( 'id' => 312 ),
+			'KC-COLOR-NATURAL-OAK'      => array( 'id' => 401 ),
+			'KC-SIDE-T16-18-H1201-2000-W300-800' => array( 'id' => 402 ),
+			'KC-TOP-BOTTOM-T16-18-W300-800-D401-600' => array( 'id' => 403 ),
 		),
 	);
 }

@@ -2,6 +2,7 @@ import "server-only";
 import type { ArrangementEvaluation, EvaluatedLine } from "@/domain/commerce/availability";
 import type { CatalogProduct } from "@/domain/commerce/catalog";
 import type { OrderPayload } from "@/domain/commerce/order";
+import type { QuoteDocument } from "@/domain/commerce/quote";
 import { isValidEmail } from "@/domain/shared/email";
 import { getFurnitureType } from "@/domain/modules/registry";
 import { pl } from "@/i18n/messages/pl";
@@ -10,7 +11,7 @@ import { pl } from "@/i18n/messages/pl";
  * The sales enquiry ("Przekaż do działu sprzedaży"): the complete arrangement that could not be bought
  * now, with every module's product identity, selected options, required component quantities, current
  * prices and the exact availability problems, for the sales department to confirm and follow up.
- * Delivered by the WordPress plugin (wp_mail to MULTI3D_SALES_EMAIL); this module validates the contact
+ * Stored by the WordPress plugin as an inquiry record (no e-mail is sent); this module validates the contact
  * data and writes the message text (Polish: the shop's working language).
  */
 export interface EnquiryContact {
@@ -66,6 +67,35 @@ function lineStatus(line: EvaluatedLine): string {
   return "dostępny";
 }
 
+export const plText = (key: string) => (pl as Readonly<Record<string, string>>)[key] ?? key;
+export const summaryValue = (row: { labelKey: string; value: string }) =>
+  row.labelKey === "summary.bodyMaterial" ? plText(`material.${row.value}`).replace(/^material\..*/, row.value) : row.value;
+
+/**
+ * The readable part of a quotation's inquiry record ("Zapytania z konfiguratora"): every module with its
+ * selected options, products, quantities and prices, and the total, as quoted to the customer. The
+ * WordPress plugin adds the deliveries, customer and file references around it.
+ */
+export function quoteInquiryText(quote: QuoteDocument): string {
+  const currency = quote.currency ?? "PLN";
+  const price = (v: number | null) => (v === null ? "brak ceny" : money(Math.round(v * 100), currency));
+  const out: string[] = [`Oferta ${quote.number} z dnia ${quote.createdAt}`, ""];
+  quote.modules.forEach((m, index) => {
+    const d = m.dimensions;
+    out.push(`MEBEL ${index + 1}: ${plText(m.nameKey)} (moduł ${m.moduleId})`);
+    out.push(`Szablon: ${m.typeId} · obrys (szer. × gł. × wys.): ${d.width} × ${d.depth} × ${d.height} mm`);
+    for (const row of m.summary) out.push(`  ${plText(row.labelKey)}: ${summaryValue(row)}`);
+    out.push("  Produkty:");
+    for (const line of m.lines) {
+      out.push(`   - ${line.quantity} × ${line.reference}${line.name ? ` (${line.name})` : ""}${line.note ? ` [${line.note}]` : ""}: ${price(line.unitPrice)}/szt.`);
+    }
+    out.push(`  Cena mebla (brutto): ${price(m.price)}`);
+    out.push("");
+  });
+  out.push(`SUMA (brutto): ${quote.total === null ? "niepełna – brak ceny co najmniej jednej pozycji" : price(quote.total)}`);
+  return out.join("\n");
+}
+
 export function enquiryText(input: {
   contact: EnquiryContact;
   order: OrderPayload;
@@ -76,8 +106,8 @@ export function enquiryText(input: {
 }): string {
   const { contact, order, evaluation, products } = input;
   // The i18n module is a client module; on the server the Polish catalogue is read directly.
-  const t = (key: string) => (pl as Readonly<Record<string, string>>)[key] ?? key;
-  const value = (row: { labelKey: string; value: string }) => (row.labelKey === "summary.bodyMaterial" ? t(`material.${row.value}`).replace(/^material\..*/, row.value) : row.value);
+  const t = plText;
+  const value = summaryValue;
   const out: string[] = [
     "Zapytanie z konfiguratora mebli – układ zawiera produkty, których nie można teraz kupić w sklepie.",
     "",

@@ -8,6 +8,8 @@ export function quoteRoute(id: string, suffix = ""): string | null {
 
 export const MAX_PDF_BYTES = 8 * 1024 * 1024;
 export const MAX_RENDER_BYTES = 12 * 1024 * 1024;
+/** Images of one quotation gallery (browser MAX_GALLERY_IMAGES, WordPress MULTI3D_QUOTE_MAX_IMAGES). */
+export const MAX_QUOTE_IMAGES = 6;
 
 /** Reads a binary request body up to `maxBytes` (null when larger). */
 export async function readBinary(request: Request, maxBytes: number): Promise<Uint8Array | null> {

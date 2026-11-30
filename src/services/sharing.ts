@@ -7,6 +7,7 @@ import { clearPhotoCache } from "@/components/three/photo/photoService";
 import { currentCameraView, requestCameraView } from "@/components/three/viewCamera";
 import { useArrangementStore } from "@/store/useArrangementStore";
 import { usePreviewStore } from "@/store/usePreviewStore";
+import { useQuoteGalleryStore } from "@/store/useQuoteGalleryStore";
 import { answerCode, bffRequest, type BffClient } from "./bff";
 import { clearQuotationCache } from "./quotation";
 import type { ArrangementEvaluation } from "@/domain/commerce/availability";
@@ -73,11 +74,11 @@ async function storeShare(key: string, snapshot: Snapshot, backend: BffClient): 
   return ok(link);
 }
 
-/** Sends an existing link by e-mail (through the shop's mail system). Never creates a new snapshot. */
+/** "Wyślij link e-mailem" — a concept: the shop checks the request but sends no e-mail. Never creates a snapshot. */
 export async function emailShareLink(link: ShareLink, email: string, locale: string, backend: BffClient): Promise<Result<true>> {
   if (!isValidEmail(email)) return fail({ code: "invalid_email" });
   const answer = await bffRequest(backend, "/api/shares/email", { method: "POST", json: { token: link.token, email: email.trim(), locale } });
-  if (answer.status === 200 && answer.data.sent === true) return ok(true);
+  if (answer.status === 200 && answer.data.concept === true) return ok(true);
   return fail({ code: answer.status === 502 ? "email_failed" : answerCode(answer) });
 }
 
@@ -105,6 +106,7 @@ export async function openShareLink(token: string, backend: BffClient): Promise<
 function clearTemporaryState(): void {
   clearPhotoCache();
   clearQuotationCache();
+  useQuoteGalleryStore.getState().clear();
 }
 
 /** "Nowa konfiguracja": a new, independent working configuration (saved quotations and links stay on the server). */

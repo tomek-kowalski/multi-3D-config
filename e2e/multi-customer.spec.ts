@@ -189,14 +189,12 @@ test("sharing an unchanged configuration again reuses its link; e-mail retries n
   await dialog.getByLabel("Adres e-mail odbiorcy").fill("doradca@example.pl");
   for (let i = 0; i < 2; i++) {
     await dialog.getByRole("button", { name: "Wyślij", exact: true }).click();
-    await expect(dialog.getByRole("status").last()).toContainText("Link został wysłany na adres doradca@example.pl");
+    // E-mail delivery is a concept for now: the customer is told nothing was sent.
+    await expect(dialog.getByRole("status").last()).toContainText("link nie został wysłany na adres doradca@example.pl");
   }
   const mails = (await harness<{ recipient: string; body: string }[]>("mail")).filter((m) => m.recipient === "doradca@example.pl");
-  expect(mails).toHaveLength(2);
-  for (const m of mails) {
-    expect(m.body).toContain(url);
-    expect(m.body).toContain("60 dni");
-  }
+  expect(mails).toHaveLength(0);
+  expect(url).toContain("/c/"); // the link to copy instead
   expect((await shareRows()).length).toBe(before);
   // The recipient address is not stored with the configuration.
   expect(JSON.stringify(await shareRows())).not.toContain("doradca@");
@@ -288,10 +286,12 @@ test("quotations: PDF with the configuration link, isolation between customers, 
 
   // 36. Two customers generate quotations at the same time.
   const generate = async (page: Page) => {
-    await page.getByRole("button", { name: "Zamówienie" }).click();
-    await page.getByRole("tab", { name: "Drukuj ofertę" }).click();
+    await page.getByRole("button", { name: "Oferta", exact: true }).click();
+    await expect(page.getByRole("dialog").getByRole("heading", { level: 2 })).toHaveText("Oferta");
+    // A quotation without AI photographs (optional): confirmed in the "Oferta bez wizualizacji" dialog.
     const download = page.waitForEvent("download", { timeout: 300_000 });
     await page.getByRole("button", { name: "Zapisz PDF na komputerze" }).click();
+    await page.getByRole("alertdialog", { name: "Oferta bez wizualizacji" }).getByRole("button", { name: "Zapisz bez wizualizacji" }).click();
     const file = await (await download).path();
     await expect(page.locator("[data-quote-panel] [role=status]").last()).toContainText(/Oferta OF-\d{8}-[A-Z2-9]{6} została zapisana jako PDF\./, { timeout: 120_000 });
     return readFileSync(file!).toString("latin1");
@@ -317,8 +317,9 @@ test("quotations: PDF with the configuration link, isolation between customers, 
   await viewer.page.goto(linkA);
   await expect.poll(async () => (await workspace(viewer.page)).arrangement).toEqual(documentOf(rich));
   await a.page.getByRole("button", { name: "Usuń moduł" }).click(); // back to the quoted arrangement
-  await a.page.getByRole("button", { name: "Zamówienie" }).click();
-  await a.page.getByRole("tab", { name: "Drukuj ofertę" }).click();
+  await a.page.getByRole("button", { name: "Oferta", exact: true }).click();
+  // The quotation panel is back on the quoted arrangement (no AI photographs were added).
+  await expect(a.page.getByText("Galeria jest pusta. Wybierz opcje i kliknij „Wygeneruj wizualizację 3D”.")).toBeVisible();
 
   // 35. Quotations are private to their session.
   const listA = (await (await a.page.request.get("/api/quotes")).json()) as { quotes: { id: string }[] };
@@ -332,32 +333,33 @@ test("quotations: PDF with the configuration link, isolation between customers, 
   expect((await own.body()).subarray(0, 5).toString()).toBe("%PDF-");
   expect((await b.page.request.post(`/api/quotes/${qa.id}/email`, { headers: { "X-Multi3D-Request": "1", Origin: APP_URL }, data: { email: "x@example.pl" } })).status()).toBe(404);
 
-  // E-mail of the quotation (owner).
+  // E-mail of the quotation (owner) — a concept: registered as an inquiry, no message is sent.
   const panel = a.page.locator("[data-quote-panel]");
   await panel.getByRole("button", { name: "Wyślij ofertę e-mailem" }).click();
   await panel.getByLabel("Adres e-mail odbiorcy").fill("klient-a@example.pl");
   await panel.getByRole("button", { name: "Wyślij", exact: true }).click();
-  await expect(panel.locator("[role=status]").last()).toContainText("została wysłana na adres klient-a@example.pl");
-  const mail = (await harness<{ recipient: string; subject: string; attachments: string }[]>("mail")).find((m) => m.recipient === "klient-a@example.pl")!;
-  expect(mail.subject).toContain(qa.number);
-  expect(JSON.parse(mail.attachments)[0].pdf).toBe(true);
+  await a.page.getByRole("alertdialog", { name: "Oferta bez wizualizacji" }).getByRole("button", { name: "Zapisz bez wizualizacji" }).click();
+  await expect(panel).toContainText(`Oferta ${qa.number} została zarejestrowana do wysyłki na adres klient-a@example.pl`);
+  const mails = await harness<{ recipient: string }[]>("mail");
+  expect(mails.some((m) => m.recipient === "klient-a@example.pl")).toBe(false);
 
   // 37.–40. Cart hand-off: each customer's own WooCommerce session; the order keeps the snapshots.
   await a.page.getByRole("tab", { name: /Cały układ/ }).click();
   for (const box of await a.page.getByRole("checkbox").all()) await box.check();
   await a.page.getByRole("button", { name: "Przejdź do koszyka" }).click();
   await a.page.waitForURL(`${PHP_URL}/?harness=cart`);
-  const cartA = JSON.parse((await a.page.locator("body").textContent())!) as { session: string; lines: { product_id: number }[]; quote_id: string; has_arrangement: boolean };
-  expect(cartA.lines.map((l) => l.product_id)).toContain(4000);
+  const cartA = JSON.parse((await a.page.locator("body").textContent())!) as { session: string; lines: Record<string, { product_id: number }>; quote_id: string; has_arrangement: boolean };
+  // Lines are keyed by cart line id; the bed is ordered by its SKU component (CB-BED-O-140X200-STANDARD).
+  expect(Object.values(cartA.lines).map((l) => l.product_id)).toContain(134);
   expect(cartA.quote_id).toBe(qa.id);
   expect(cartA.has_arrangement).toBe(true);
   // B's shop session is separate and empty; opening A's link did not copy A's cart.
   await b.page.goto(`${PHP_URL}/?harness=cart`);
-  const cartB = JSON.parse((await b.page.locator("body").textContent())!) as { session: string | null; lines: unknown[] };
+  const cartB = JSON.parse((await b.page.locator("body").textContent())!) as { session: string | null; lines: Record<string, unknown> | unknown[] };
   expect(cartB.session).not.toBe(cartA.session);
-  expect(cartB.lines).toHaveLength(0);
+  expect(Object.keys(cartB.lines ?? {})).toHaveLength(0);
   await viewer.page.goto(`${PHP_URL}/?harness=cart`);
-  expect(JSON.parse((await viewer.page.locator("body").textContent())!).lines).toHaveLength(0);
+  expect(Object.keys(JSON.parse((await viewer.page.locator("body").textContent())!).lines ?? {})).toHaveLength(0);
 
   // Checkout in A's shop session.
   const order = (await (await a.page.request.post(`${PHP_URL}/?harness=checkout`)).json()) as { meta_keys: string[]; quote_number: string };

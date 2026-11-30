@@ -38,6 +38,34 @@ export interface ConfigurationSummaryRow {
  *
  * All boxes are in the module's local frame (see src/domain/spatial/geometry.ts), millimetres.
  */
+/**
+ * Selected commercial facts of one configured product (see FurnitureTypeDefinition.commercialFacts).
+ * Generic for every template: no field is specific to one product model.
+ */
+export interface CommercialFacts {
+  /**
+   * WooCommerce global attributes of the selection, by attribute slug (e.g. "pa_kolor-frontu"), with the
+   * shop's value text. Only attributes the selection actually sets; null: selected but not resolvable.
+   */
+  readonly attributes: Readonly<Record<string, string | null>>;
+  /** Material slots that exist on this configuration, each with its resolved material. */
+  readonly materials: readonly {
+    readonly slot: string;
+    /** Material / decor identity as configured. */
+    readonly id: string;
+    /** Commercial name, e.g. "Dąb naturalny", "K001 PW White Craft Oak"; null: unknown. */
+    readonly name: string | null;
+    /** Manufacturer decor code (e.g. "K001"), when the material has one. */
+    readonly code?: string | null;
+    /** WooCommerce product of the finish (e.g. "KC-COLOR-NATURAL-OAK"), when it is a separate product. */
+    readonly sku?: string | null;
+  }[];
+  /** Visible hardware: e.g. handles on doors, with their finish, and how many. */
+  readonly hardware: readonly { readonly part: string; readonly type: string; readonly finish: string | null; readonly count: number }[];
+  /** Selected construction elements and accessories (doors, drawers, shelves, mattress, add-ons …). */
+  readonly components: readonly { readonly kind: string; readonly count: number; readonly detail?: string }[];
+}
+
 export interface FurnitureTypeDefinition<C = unknown> {
   readonly id: FurnitureTypeId;
   /** Parametric geometry (generated from the configuration) or an imported 3D asset. */
@@ -71,6 +99,12 @@ export interface FurnitureTypeDefinition<C = unknown> {
    */
   readonly wallMounting?: { readonly face: "back"; readonly source: string };
   summary(configuration: C): readonly ConfigurationSummaryRow[];
+  /**
+   * The selected commercial facts of a configuration, for text that must describe the actual product
+   * (e.g. the AI visualization context): only selected options, never prices or unselected choices.
+   * A value the template cannot resolve is reported as `null` (unknown), never guessed.
+   */
+  commercialFacts?(configuration: C): CommercialFacts;
   /** Confirmations required before ordering (none when absent). */
   confirmations?(configuration: C): readonly OrderConfirmation[];
 }

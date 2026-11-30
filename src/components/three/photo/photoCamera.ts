@@ -27,7 +27,14 @@ export const PHOTO_VIEWS = [
   { id: "front", azimuthDeg: 0, elevationDeg: 12 },
 ] as const;
 
-export type PhotoViewId = (typeof PHOTO_VIEWS)[number]["id"];
+/**
+ * A standard view, or "coverage": a complementary view framed on a group of modules (planCoverage), used
+ * when one view cannot show every configured front.
+ */
+export type PhotoViewId = (typeof PHOTO_VIEWS)[number]["id"] | "coverage";
+
+/** The standard views. */
+export type StandardViewId = (typeof PHOTO_VIEWS)[number]["id"];
 
 export function viewDirection(view: { azimuthDeg: number; elevationDeg: number }): Vector3 {
   const az = (view.azimuthDeg * Math.PI) / 180;
@@ -198,13 +205,18 @@ const CONTACT_DISTANCE = 0.06;
  * (0 = fully visible, 1 = hidden), summed over the modules. Contact faces between modules are ignored.
  */
 export function occlusionScore(camera: PhotoCamera, modules: readonly (readonly BoxM[])[]): number {
+  return occlusionShares(camera, modules).reduce((sum, share) => sum + share, 0);
+}
+
+/** Per module: the share of its camera-facing surface hidden behind other modules (see occlusionScore). */
+export function occlusionShares(camera: PhotoCamera, modules: readonly (readonly BoxM[])[]): number[] {
   const eye = new Vector3(...camera.position);
   const toBox3 = (b: BoxM, grow: number) => new Box3(new Vector3(...b.min), new Vector3(...b.max)).expandByScalar(grow);
   const occluders = modules.map((parts) => parts.map((b) => toBox3(b, -OCCLUDER_INSET)));
   const contacts = modules.map((parts) => parts.map((b) => toBox3(b, CONTACT_DISTANCE)));
   const ray = new Ray();
   const hit = new Vector3();
-  let score = 0;
+  const shares: number[] = [];
   modules.forEach((parts, index) => {
     let visible = 0;
     let hidden = 0;
@@ -241,9 +253,9 @@ export function occlusionScore(camera: PhotoCamera, modules: readonly (readonly 
               else visible += weight;
             }
         }
-    if (visible + hidden > 0) score += hidden / (visible + hidden);
+    shares.push(visible + hidden > 0 ? hidden / (visible + hidden) : 0);
   });
-  return score;
+  return shares;
 }
 
 /** Each photo direction may also be taken from a little higher (sees over an unfolded bed). */
@@ -287,4 +299,195 @@ export function planPhotoViews(
     camera,
     hiddenWalls: WALL_IDS.filter((w) => wallHiddenForCamera(arrangement.room, w, camera.position)),
   }));
+}
+
+
+// ------------------------------------------------------------------------------------------------
+// Camera coverage: can the configured fronts be presented in one view, or are complementary views needed?
+
+/** A module's front counts as visible when the camera is within this angle of its front normal. */
+const FRONT_VISIBLE_DEG = 75;
+/** …and at most this share of its camera-facing surface is hidden behind other furniture. */
+const MAX_HIDDEN_SHARE = 0.35;
+/** …and its box centre projects inside the frame (with this NDC margin). */
+const FRAME_NDC = 0.98;
+
+/** Azimuth (degrees from +Z about the vertical axis) the module's front faces. */
+export function moduleFacingDeg(module: ModuleInstance): number {
+  return module.placement.rotationDeg;
+}
+
+/** Why a module is not presented by a camera (null: it is). */
+export type CoverageMiss = "outside_frame" | "front_turned_away" | "hidden";
+
+/**
+ * Whether each module is adequately presented by a camera: its centre inside the frame, its front turned
+ * towards the camera (not merely inside the frustum), and not mostly hidden behind other furniture.
+ * Generic for every furniture type: only placement, rotation and collision boxes are used.
+ */
+export function moduleCoverage(camera: PhotoCamera, modules: readonly ModuleInstance[]): (CoverageMiss | null)[] {
+  const boxes = moduleBoxes(modules);
+  const hidden = occlusionShares(camera, boxes);
+  const eye = new Vector3(...camera.position);
+  return modules.map((m, i) => {
+    const parts = boxes[i];
+    const min = [0, 1, 2].map((a) => Math.min(...parts.map((b) => b.min[a])));
+    const max = [0, 1, 2].map((a) => Math.max(...parts.map((b) => b.max[a])));
+    const center = new Vector3((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
+    const ndc = projectNdc(camera, center);
+    if (Math.abs(ndc.x) > FRAME_NDC || Math.abs(ndc.y) > FRAME_NDC || ndc.z > 1) return "outside_frame";
+    const facing = (moduleFacingDeg(m) * Math.PI) / 180;
+    const front = new Vector3(Math.sin(facing), 0, Math.cos(facing));
+    const toEye = eye.clone().sub(center).setY(0).normalize();
+    if (front.dot(toEye) < Math.cos((FRONT_VISIBLE_DEG * Math.PI) / 180)) return "front_turned_away";
+    if (hidden[i] > MAX_HIDDEN_SHARE) return "hidden";
+    return null;
+  });
+}
+
+/** One proposed source view: a standard view of the whole arrangement, or a view framed on a module group. */
+export type CoverageView =
+  | { readonly kind: "standard"; readonly view: StandardViewId; readonly moduleIds: readonly string[] }
+  | { readonly kind: "group"; readonly moduleIds: readonly string[]; readonly azimuthDeg: number; readonly elevationDeg: number };
+
+export interface CoveragePlan {
+  /** 1 or 2 proposed source views. */
+  readonly views: readonly CoverageView[];
+  /** Modules no proposed view presents (empty: the proposal is sufficient). */
+  readonly uncovered: readonly string[];
+}
+
+/** The camera of a complementary view: fitted to the modules of the group only (with some floor and wall). */
+export function coverageCamera(
+  arrangement: { room: RoomConfiguration; modules: readonly ModuleInstance[] },
+  moduleIds: readonly string[],
+  azimuthDeg: number,
+  elevationDeg: number,
+  aspect: number,
+  margin = FRAME_MARGIN,
+): PlannedView {
+  const group = { room: arrangement.room, modules: arrangement.modules.filter((m) => moduleIds.includes(m.id)) };
+  const camera = fitPhotoCamera(photoSubject(group), viewDirection({ azimuthDeg, elevationDeg }), aspect, PHOTO_FOV_DEG, margin);
+  return { id: "coverage", camera, hiddenWalls: WALL_IDS.filter((w) => wallHiddenForCamera(arrangement.room, w, camera.position)) };
+}
+
+type Pair = [ModuleInstance[], ModuleInstance[]];
+
+/** Two groups of modules by the direction their fronts face (2-means on the facing unit vectors). */
+function splitByFacing(modules: readonly ModuleInstance[]): Pair | null {
+  if (modules.length < 2) return null;
+  const dir = (m: ModuleInstance): [number, number] => {
+    const r = (moduleFacingDeg(m) * Math.PI) / 180;
+    return [Math.sin(r), Math.cos(r)];
+  };
+  // Seeds: the two modules facing most differently.
+  let seeds: [number, number] = [0, 1];
+  let worst = Infinity;
+  for (let i = 0; i < modules.length; i++)
+    for (let j = i + 1; j < modules.length; j++) {
+      const [a, b] = [dir(modules[i]), dir(modules[j])];
+      const dot = a[0] * b[0] + a[1] * b[1];
+      if (dot < worst) [worst, seeds] = [dot, [i, j]];
+    }
+  // All modules face the same way: grouping by facing cannot help.
+  if (worst > 0.5) return null;
+  let centres: [number, number][] = seeds.map((k) => dir(modules[k]));
+  let groups: Pair = [[], []];
+  for (let iteration = 0; iteration < 5; iteration++) {
+    groups = [[], []];
+    for (const m of modules) {
+      const d = dir(m);
+      const near0 = d[0] * centres[0][0] + d[1] * centres[0][1];
+      const near1 = d[0] * centres[1][0] + d[1] * centres[1][1];
+      groups[near0 >= near1 ? 0 : 1].push(m);
+    }
+    if (groups[0].length === 0 || groups[1].length === 0) return null;
+    centres = groups.map((g) => {
+      const sx = g.reduce((sum, m) => sum + dir(m)[0], 0);
+      const sz = g.reduce((sum, m) => sum + dir(m)[1], 0);
+      const len = Math.hypot(sx, sz) || 1;
+      return [sx / len, sz / len] as [number, number];
+    });
+  }
+  return groups;
+}
+
+/** Two groups by position along the room's longer horizontal axis, cut at the largest gap. */
+function splitByPosition(modules: readonly ModuleInstance[], room: RoomConfiguration): Pair | null {
+  if (modules.length < 2) return null;
+  const axis = room.width >= room.depth ? "x" : "z";
+  const sorted = [...modules].sort((a, b) => a.placement[axis] - b.placement[axis]);
+  let cut = 1;
+  let gap = -Infinity;
+  for (let i = 1; i < sorted.length; i++) {
+    const g = sorted[i].placement[axis] - sorted[i - 1].placement[axis];
+    if (g > gap) [gap, cut] = [g, i];
+  }
+  return [sorted.slice(0, cut), sorted.slice(cut)];
+}
+
+/** Average facing azimuth of a group (degrees): its fronts are seen from there. */
+function groupFacingDeg(group: readonly ModuleInstance[]): number {
+  let x = 0;
+  let z = 0;
+  for (const m of group) {
+    const r = (moduleFacingDeg(m) * Math.PI) / 180;
+    x += Math.sin(r);
+    z += Math.cos(r);
+  }
+  return (Math.atan2(x, z) * 180) / Math.PI;
+}
+
+/**
+ * Proposes the source views for AI enhancement from the actual arrangement: one standard view when it
+ * presents every module (front visible, in frame, not hidden); otherwise two complementary views, one
+ * per group of modules (grouped by the direction they face, or by position at opposite ends of the
+ * room), each looking at its group's fronts; a standard view is reused for a group it already presents.
+ * Modules still not presented are reported, never dropped. Nothing here is specific to a product model.
+ */
+export function planCoverage(arrangement: { room: RoomConfiguration; modules: readonly ModuleInstance[] }, aspect: number): CoveragePlan {
+  const modules = arrangement.modules;
+  if (modules.length === 0) return { views: [{ kind: "standard", view: PHOTO_VIEWS[0].id, moduleIds: [] }], uncovered: [] };
+  const standard = planPhotoViews(arrangement, PHOTO_VIEWS.length, aspect);
+  const presented = (camera: PhotoCamera, subset: readonly ModuleInstance[]) => {
+    const misses = moduleCoverage(camera, modules);
+    return modules.filter((m, i) => misses[i] === null && subset.includes(m)).map((m) => m.id);
+  };
+  // 1. One standard view presents everything (the views are already ordered best first).
+  for (const v of standard) {
+    const ids = presented(v.camera, modules);
+    if (ids.length === modules.length) return { views: [{ kind: "standard", view: v.id as StandardViewId, moduleIds: ids }], uncovered: [] };
+  }
+  // 2. Two complementary views, one per group.
+  const viewFor = (group: readonly ModuleInstance[]): { view: CoverageView; ids: string[] } => {
+    for (const v of standard) {
+      const ids = presented(v.camera, group);
+      if (ids.length === group.length) return { view: { kind: "standard", view: v.id as StandardViewId, moduleIds: ids }, ids };
+    }
+    const facing = groupFacingDeg(group);
+    const groupIds = group.map((m) => m.id);
+    let best: { view: CoverageView; ids: string[] } | null = null;
+    for (const offset of [0, 30, -30])
+      for (const elevationDeg of [18, 28]) {
+        const planned = coverageCamera(arrangement, groupIds, facing + offset, elevationDeg, aspect);
+        const shown = presented(planned.camera, group);
+        if (!best || shown.length > best.ids.length) best = { view: { kind: "group", moduleIds: shown, azimuthDeg: facing + offset, elevationDeg }, ids: shown };
+        if (shown.length === group.length) return best;
+      }
+    return best!;
+  };
+  let bestPair: { views: CoverageView[]; covered: Set<string> } | null = null;
+  for (const split of [splitByFacing(modules), splitByPosition(modules, arrangement.room)]) {
+    if (!split) continue;
+    const parts = split.map(viewFor);
+    const covered = new Set(parts.flatMap((p) => p.ids));
+    if (!bestPair || covered.size > bestPair.covered.size) bestPair = { views: parts.map((p) => p.view), covered };
+    if (covered.size === modules.length) break;
+  }
+  if (!bestPair) {
+    const ids = presented(standard[0].camera, modules);
+    return { views: [{ kind: "standard", view: standard[0].id as StandardViewId, moduleIds: ids }], uncovered: modules.filter((m) => !ids.includes(m.id)).map((m) => m.id) };
+  }
+  const covered = bestPair.covered;
+  return { views: bestPair.views, uncovered: modules.filter((m) => !covered.has(m.id)).map((m) => m.id) };
 }

@@ -5,18 +5,15 @@ import { isValidEmail } from "@/domain/shared/email";
 import { fail, ok, type Issue, type Result } from "@/domain/shared/issues";
 import { arrangementKey, toSnapshotDocument } from "@/domain/sharing/snapshot";
 import type { RenderingMetadata } from "@/components/three/photo/photoService";
-import type { PhotoProgress } from "@/components/three/photo/photoEngine";
 import { answerCode, bffRequest, type BffClient } from "./bff";
 import { downloadBlob } from "./download";
 import { buildQuotePdf, type PdfFonts, type PdfTranslate } from "./quotePdf";
 
 export { isValidEmail };
 
-export type RenderingCount = 1 | 2 | 3;
-
 /**
- * One quotation rendering from the photorealistic pipeline: the PNG (stored with the quotation), a
- * JPEG copy of the same image for the PDF (keeps the PDF small enough to e-mail), and how it was made.
+ * One quotation image: the PNG (stored with the quotation), a JPEG copy of the same image for the PDF
+ * (keeps the PDF small enough to e-mail), and how it was made.
  */
 export interface QuoteRendering {
   readonly png: Blob;
@@ -24,10 +21,20 @@ export interface QuoteRendering {
   readonly meta: RenderingMetadata;
 }
 
-export interface CaptureOptions {
-  readonly signal?: AbortSignal;
-  readonly onProgress?: (progress: PhotoProgress) => void;
+/**
+ * An image of the quotation gallery: an AI photograph generated from the configuration data, made once
+ * ("Wygeneruj wizualizację 3D") and never regenerated for the PDF, the download or the e-mail.
+ */
+export interface QuoteVisualization extends QuoteRendering {
+  readonly id: string;
+  /** Canonical JSON of the arrangement the image shows: it belongs only to a quotation of exactly that arrangement. */
+  readonly arrangementKey: string;
 }
+
+/** Most images one quotation can hold (PDF size for e-mail; WordPress MULTI3D_QUOTE_MAX_IMAGES). */
+export const MAX_GALLERY_IMAGES = 6;
+/** WordPress MULTI3D_QUOTE_MAX_PDF_BYTES. */
+export const MAX_PDF_BYTES = 8 * 1024 * 1024;
 
 /** The quotation as reserved on the server: internal id, and the link to its configuration snapshot. */
 export interface RemoteQuotation {
@@ -36,18 +43,18 @@ export interface RemoteQuotation {
 }
 
 /**
- * One quotation pipeline for both actions (PDF download and e-mail): validate the arrangement → get
- * WooCommerce prices → render the photos → reserve the quotation on the server (number, configuration
- * link) → build the PDF. Everything comes from one snapshot of the configuration. The result is cached per
- * arrangement, rendering count and language, so the e-mail sends exactly the PDF the customer saw, and
- * the same quotation is never stored twice.
+ * One quotation pipeline for both actions (PDF download and e-mail): validate the arrangement and its
+ * gallery → get WooCommerce prices → reserve the quotation on the server (number, configuration link) →
+ * build the PDF from the gallery images in gallery order. Nothing is rendered here. The result is cached
+ * per arrangement, gallery contents and language, so the e-mail sends exactly the PDF the customer saw,
+ * and the same quotation is never stored twice.
  */
 export interface PreparedQuotation {
   readonly key: string;
   /** Canonical JSON of the quoted arrangement. */
   readonly arrangementKey: string;
   readonly quote: QuoteDocument;
-  readonly images: readonly QuoteRendering[];
+  readonly images: readonly QuoteVisualization[];
   readonly pdf: Uint8Array;
   readonly fileName: string;
   /** null: the server could not reserve it (the PDF is local only, without a configuration link). */
@@ -58,12 +65,10 @@ export interface PreparedQuotation {
 
 export interface QuotationDeps {
   readonly arrangement: Arrangement;
-  /** The live arrangement: the renderings must show exactly `arrangement`. */
+  /** The live arrangement: it must still be `arrangement` when the quotation is reserved. */
   readonly current?: () => Arrangement;
   /** Current WooCommerce prices of the arrangement (through the configurator's server); null without a shop. */
   readonly fetchPrices: ((arrangement: Arrangement) => Promise<PriceLookup>) | null;
-  readonly capture: ((count: RenderingCount, options?: CaptureOptions) => Promise<QuoteRendering[]>) | null;
-  readonly captureOptions?: CaptureOptions;
   readonly loadFonts: () => Promise<PdfFonts>;
   readonly t: PdfTranslate;
   readonly locale: string;
@@ -73,16 +78,16 @@ export interface QuotationDeps {
 }
 
 let cached: PreparedQuotation | null = null;
-/** Prices and renderings of the last quotation, reused when only its server reservation is retried. */
-let rendered: { key: string; prices: PriceLookup; images: QuoteRendering[] } | null = null;
+/** Prices of the last quotation, reused when only its server reservation is retried. */
+let priced: { key: string; prices: PriceLookup } | null = null;
 
-export function quotationKey(arrangement: Arrangement, count: RenderingCount, locale: string): string {
-  return JSON.stringify({ a: arrangementKey(arrangement), count, locale });
+export function quotationKey(arrangement: Arrangement, gallery: readonly Pick<QuoteVisualization, "id">[], locale: string): string {
+  return JSON.stringify({ a: arrangementKey(arrangement), images: gallery.map((i) => i.id), locale });
 }
 
 export function clearQuotationCache(): void {
   cached = null;
-  rendered = null;
+  priced = null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -105,48 +110,50 @@ export async function reserveQuotation(
   return ok({ id: d.id, number: d.number, createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt, configurationUrl: d.configurationUrl });
 }
 
-/** Steps 1–3: the arrangement is orderable, WooCommerce prices, renderings of exactly this arrangement. */
-async function priceAndRender(count: RenderingCount, deps: QuotationDeps): Promise<Result<{ prices: PriceLookup; images: QuoteRendering[] }>> {
+/** The gallery images that do not show exactly this arrangement (changed after they were made). */
+export function staleImages(gallery: readonly QuoteVisualization[], arrangement: Arrangement): QuoteVisualization[] {
+  const key = arrangementKey(arrangement);
+  return gallery.filter((i) => i.arrangementKey !== key);
+}
+
+/** Steps 1–3: the arrangement is orderable, its gallery shows exactly it, WooCommerce prices. */
+async function validateAndPrice(gallery: readonly QuoteVisualization[], deps: QuotationDeps): Promise<Result<PriceLookup>> {
   // 1. The complete arrangement must be orderable.
   const order = buildOrder(deps.arrangement);
   if (!order.ok) return order;
 
-  // 2. Prices from WooCommerce (or none when no shop is configured: the PDF says so).
-  let prices: PriceLookup = { bySku: new Map() };
-  if (deps.fetchPrices) {
-    try {
-      prices = await deps.fetchPrices(deps.arrangement);
-    } catch {
-      return fail({ code: "quote_prices_unavailable" });
-    }
-  }
+  // 2. The gallery images (optional: a quotation without visualizations is valid), none of another
+  // configuration, and only accepted AI photographs — a local rendering is never a quotation image.
+  if (gallery.some((i) => i.meta.source !== "ai")) return fail({ code: "quote_image_not_generated" });
+  if (gallery.length > MAX_GALLERY_IMAGES) return fail({ code: "quote_gallery_full", params: { max: MAX_GALLERY_IMAGES } });
+  const stale = staleImages(gallery, deps.arrangement).length;
+  if (stale > 0) return fail({ code: "quote_gallery_stale", params: { count: stale } });
+  // An AI-enhanced image is quoted only after the customer accepted it (with its generation receipt).
+  if (gallery.some((i) => i.meta.source === "ai" && (i.meta.review !== "accepted" || !i.meta.enhancement?.receiptId || !i.meta.enhancement.imageHash)))
+    return fail({ code: "quote_gallery_unaccepted" });
 
-  // 3. Photorealistic renderings of the configured scene.
-  if (!deps.capture) return fail({ code: "quote_renderer_unavailable" });
-  let images: QuoteRendering[];
+  // 3. Prices from WooCommerce (or none when no shop is configured: the PDF says so).
+  if (!deps.fetchPrices) return ok({ bySku: new Map() });
   try {
-    images = await deps.capture(count, deps.captureOptions);
-  } catch (error) {
-    const code = (error as { code?: string } | null)?.code;
-    if (code === "cancelled") return fail({ code: "quote_rendering_cancelled" });
-    return fail({ code: "quote_rendering_failed" });
+    return ok(await deps.fetchPrices(deps.arrangement));
+  } catch {
+    return fail({ code: "quote_prices_unavailable" });
   }
-  if (images.length !== count) return fail({ code: "quote_rendering_failed" });
-  // The renderings show the live scene: it must still be the quoted configuration.
-  if (deps.current && arrangementKey(deps.current()) !== arrangementKey(deps.arrangement)) return fail({ code: "quote_configuration_changed" });
-  return ok({ prices, images });
 }
 
-export async function prepareQuotation(count: RenderingCount, deps: QuotationDeps): Promise<Result<PreparedQuotation>> {
-  const key = quotationKey(deps.arrangement, count, deps.locale);
-  // A local-only quotation is retried on the server, without rendering again.
+export async function prepareQuotation(gallery: readonly QuoteVisualization[], deps: QuotationDeps): Promise<Result<PreparedQuotation>> {
+  const key = quotationKey(deps.arrangement, gallery, deps.locale);
+  // A local-only quotation is retried on the server with the same prices and images.
   if (cached?.key === key && (cached.remote || !deps.backend)) return ok(cached);
-  if (rendered?.key !== key) {
-    const steps = await priceAndRender(count, deps);
+  if (priced?.key !== key) {
+    const steps = await validateAndPrice(gallery, deps);
     if (!steps.ok) return steps;
-    rendered = { key, ...steps.value };
+    priced = { key, prices: steps.value };
   }
-  const { prices, images } = rendered;
+  const { prices } = priced;
+  const images = [...gallery];
+  // The quotation is of the live scene: it must still be the configuration the gallery shows.
+  if (deps.current && arrangementKey(deps.current()) !== arrangementKey(deps.arrangement)) return fail({ code: "quote_configuration_changed" });
 
   // 4. Number and configuration link from the server (a local number when it cannot be reached).
   const reservation = deps.backend ? await reserveQuotation(deps.arrangement, deps.backend) : fail({ code: "quote_backend_not_configured" });
@@ -160,12 +167,21 @@ export async function prepareQuotation(count: RenderingCount, deps: QuotationDep
   const fonts = await deps.loadFonts();
   const pdf = buildQuotePdf({
     quote: quote.value,
-    images: images.map((i) => ({ dataUrl: i.jpegDataUrl, width: i.meta.width, height: i.meta.height, mode: i.meta.mode, samples: i.meta.samples })),
+    // Gallery order; an AI image has its own size, the source rendering's mode and samples.
+    images: images.map((i) => ({
+      dataUrl: i.jpegDataUrl,
+      width: i.meta.enhancement?.width ?? i.meta.width,
+      height: i.meta.enhancement?.height ?? i.meta.height,
+      mode: i.meta.mode,
+      samples: i.meta.samples,
+      enhanced: i.meta.source === "ai",
+    })),
     fonts,
     t: deps.t,
     locale: deps.locale,
     configurationUrl: reservation.ok ? reservation.value.configurationUrl : null,
   });
+  if (pdf.byteLength > MAX_PDF_BYTES) return fail({ code: "quote_pdf_too_large", params: { count: images.length } });
   const prepared: PreparedQuotation = {
     key,
     arrangementKey: arrangementKey(deps.arrangement),
@@ -180,7 +196,7 @@ export async function prepareQuotation(count: RenderingCount, deps: QuotationDep
   return ok(prepared);
 }
 
-/** Offers the PDF to the browser as a file to save. */
+/** Offers the PDF to the browser as a file to save (only through downloadQuotation: registered first). */
 export function downloadPdf(prepared: PreparedQuotation): void {
   downloadBlob(new Blob([prepared.pdf as BlobPart], { type: "application/pdf" }), prepared.fileName);
 }
@@ -210,6 +226,11 @@ export function savedQuoteNumberFor(arrangement: Arrangement): string | undefine
   return savedQuoteFor(arrangement)?.number;
 }
 
+/** What the quotation record keeps about one gallery image (its file is stored as renderings/n). */
+export function galleryReference(image: QuoteVisualization): RenderingMetadata {
+  return { ...image.meta, galleryId: image.id, source: image.meta.source ?? "rendering" };
+}
+
 const saveFailed = (status: number): Result<never> =>
   fail(status === 0 ? { code: "quote_backend_unreachable" } : { code: "quote_save_failed", params: { status } });
 
@@ -224,7 +245,8 @@ export async function saveQuotation(prepared: PreparedQuotation, backend: BffCli
   const base = `/api/quotes/${prepared.remote.id}`;
   let answer = await bffRequest(backend, base, {
     method: "PUT",
-    json: { quote: prepared.quote, renderings: prepared.images.map((i) => i.meta) },
+    // Gallery references in gallery order: file n is renderings/n.
+    json: { quote: prepared.quote, renderings: prepared.images.map(galleryReference), configurationUrl: prepared.remote.configurationUrl },
   });
   // 409: stored by an earlier attempt (e.g. the response was lost).
   if (answer.status !== 201 && answer.status !== 409) return saveFailed(answer.status);
@@ -239,9 +261,45 @@ export async function saveQuotation(prepared: PreparedQuotation, backend: BffCli
   return ok({ number: prepared.quote.number });
 }
 
+const registrationFailed = (answer: { status: number; data: Record<string, unknown> | null }): Result<never> =>
+  fail(
+    answer.status === 0
+      ? { code: "quote_backend_unreachable" }
+      : answer.status === 429
+        ? { code: "quote_rate_limited" }
+        : { code: "quote_registration_failed", params: { status: answer.status } },
+  );
+
 /**
- * Sends the stored quotation PDF to `email` through the shop's mail system (via the configurator's
- * server). The result reflects the shop's actual answer (wp_mail success or failure).
+ * Registers the stored quotation as an inquiry ("Zapytania z konfiguratora") for a PDF download. The
+ * shop keeps one record per quotation; a later e-mail of the same quotation updates it.
+ */
+export async function registerQuotationDownload(prepared: PreparedQuotation, backend: BffClient): Promise<Result<true>> {
+  const stored = await saveQuotation(prepared, backend);
+  if (!stored.ok) return stored;
+  const answer = await bffRequest(backend, `/api/quotes/${prepared.remote!.id}/inquiry`, { method: "POST", json: { delivery: "pdf" } });
+  if ((answer.status !== 200 && answer.status !== 201) || answer.data?.registered !== true) return registrationFailed(answer);
+  return ok(true);
+}
+
+/**
+ * "Pobierz PDF": the quotation is stored and registered as an inquiry first; only then is the PDF handed
+ * to the browser. Nothing is downloaded when the shop cannot be reached or does not register it.
+ */
+export async function downloadQuotation(
+  prepared: PreparedQuotation,
+  backend: BffClient,
+  save: (prepared: PreparedQuotation) => void = downloadPdf,
+): Promise<Result<true>> {
+  const registered = await registerQuotationDownload(prepared, backend);
+  if (!registered.ok) return registered;
+  save(prepared);
+  return ok(true);
+}
+
+/**
+ * "Wyślij ofertę e-mailem" — a CONCEPT in this version: the shop registers the stored quotation as an
+ * inquiry with delivery "email" and this address, but no message is sent.
  */
 export async function emailQuotation(prepared: PreparedQuotation, email: string, backend: BffClient): Promise<Result<true>> {
   if (!isValidEmail(email)) return fail({ code: "quote_invalid_email" });
@@ -250,7 +308,7 @@ export async function emailQuotation(prepared: PreparedQuotation, email: string,
   const answer = await bffRequest(backend, `/api/quotes/${prepared.remote!.id}/email`, { method: "POST", json: { email: email.trim() } });
   if (answer.status === 0) return fail({ code: "quote_backend_unreachable" });
   if (answer.status === 429) return fail({ code: "quote_email_rate_limited" });
-  if (answer.status !== 200 || answer.data.sent !== true) return fail({ code: "quote_email_failed", params: { status: answer.status } });
+  if (answer.status !== 200 || answer.data.registered !== true) return fail({ code: "quote_registration_failed", params: { status: answer.status } });
   return ok(true);
 }
 

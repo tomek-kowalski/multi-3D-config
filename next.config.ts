@@ -4,6 +4,12 @@ const nextConfig: NextConfig = {
   // End-to-end tests build into their own directory (see e2e/run.mjs), never over the regular build.
   distDir: process.env.MULTI3D_DIST_DIR || ".next",
   cacheComponents: true,
+  // The permanent AI enhancement instructions are read at runtime (src/server/visualization/prompts.ts):
+  // they must ship with the routes that assemble the request.
+  outputFileTracingIncludes: {
+    "/api/visualizations/generate": ["./src/server/prompts/*.md"],
+    "/api/visualizations/generate/estimate": ["./src/server/prompts/*.md"],
+  },
   partialPrefetching: true,
   experimental: {
     agentUpgrade: "security",

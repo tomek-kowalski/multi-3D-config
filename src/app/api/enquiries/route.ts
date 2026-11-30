@@ -11,10 +11,10 @@ import { toSnapshotDocument } from "@/domain/sharing/snapshot";
 /**
  * POST /api/enquiries {arrangement, contact, idempotencyKey, quoteId?} — "Przekaż do działu sprzedaży".
  * Re-reads prices and availability (no cache), stores an immutable configuration snapshot (the link the
- * sales department opens) and hands the enquiry to WordPress, which stores it and e-mails it to
- * MULTI3D_SALES_EMAIL. `idempotencyKey` (UUID v4, one per submitted form): a retry or a double click
- * returns the first enquiry instead of sending a second one. The customer sees a confirmation only
- * after WordPress has accepted and delivered it.
+ * sales department opens) and hands the enquiry to WordPress, which stores it as a record in
+ * "Zapytania z konfiguratora" (no e-mail is sent). `idempotencyKey` (UUID v4, one per submitted form): a
+ * retry or a double click returns the first enquiry instead of storing a second one. The customer sees a
+ * confirmation only after WordPress has stored it.
  */
 export async function POST(request: NextRequest) {
   return guarded(request, { session: "create" }, async (ctx) => {

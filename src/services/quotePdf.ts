@@ -24,11 +24,13 @@ export interface QuotePdfImage {
   /** How it was made: the caption says it (a raster image is never called photorealistic). */
   readonly mode: "pathtraced" | "raster";
   readonly samples: number;
+  /** An AI enhancement of a rendering: captioned as such, never as the rendering itself. */
+  readonly enhanced?: boolean;
 }
 
 export interface QuotePdfInput {
   readonly quote: QuoteDocument;
-  /** The 3D renderings, in order. */
+  /** The quotation gallery images, in gallery order. */
   readonly images: readonly QuotePdfImage[];
   readonly fonts: PdfFonts;
   readonly t: PdfTranslate;
@@ -43,6 +45,14 @@ export interface QuotePdfInput {
 
 const PAGE = { width: 210, height: 297, margin: 16 };
 const CONTENT_WIDTH = PAGE.width - 2 * PAGE.margin;
+
+/** Largest size (mm) with the image's aspect ratio inside the content width and a page minus its caption. */
+export function fitImage(pixelWidth: number, pixelHeight: number): { width: number; height: number } {
+  const maxHeight = PAGE.height - 2 * PAGE.margin - 14;
+  const ratio = pixelWidth > 0 && pixelHeight > 0 ? pixelHeight / pixelWidth : 9 / 16;
+  const width = Math.min(CONTENT_WIDTH, maxHeight / ratio);
+  return { width, height: width * ratio };
+}
 
 export function buildQuotePdf({ quote, images, fonts, t, locale, configurationUrl }: QuotePdfInput): Uint8Array {
   const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
@@ -98,14 +108,14 @@ export function buildQuotePdf({ quote, images, fonts, t, locale, configurationUr
   }
   y += 4;
 
-  // 3D renderings
+  // Gallery images, in gallery order, each at its own aspect ratio and at most one page high.
   for (const [i, image] of images.entries()) {
-    const height = CONTENT_WIDTH * (image.height / image.width);
-    ensure(height + 8);
-    doc.addImage(image.dataUrl, image.dataUrl.startsWith("data:image/png") ? "PNG" : "JPEG", PAGE.margin, y, CONTENT_WIDTH, height);
+    const { width, height } = fitImage(image.width, image.height);
+    ensure(height + 12);
+    doc.addImage(image.dataUrl, image.dataUrl.startsWith("data:image/png") ? "PNG" : "JPEG", PAGE.margin + (CONTENT_WIDTH - width) / 2, y, width, height);
     y += height + 1;
     const params = { n: i + 1, count: images.length, samples: image.samples };
-    text(t(image.mode === "pathtraced" ? "quote.renderingCaptionPhoto" : "quote.renderingCaptionRaster", params), 8);
+    text(t("quote.renderingCaptionAi", params), 8);
     y += 3;
   }
 

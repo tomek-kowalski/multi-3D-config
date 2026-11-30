@@ -43,5 +43,6 @@ next-env.d.ts
 
 # end-to-end test build and results
 /.next-e2e/
+/.next-test/
 /test-results/
 /playwright-report/

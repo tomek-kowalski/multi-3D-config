@@ -1,0 +1,1051 @@
+{
+ "source": "public/models/clickbed/*/*.glb (convert-clickbed.mjs from 'Modele 3D łóżka Transforms')",
+ "generatedBy": "scripts/assets/extract-clickbed-components.mjs",
+ "frame": "millimetres; origin at the carcass back-left-bottom corner; +x width, +y up, +z towards the room",
+ "slots": {
+  "body": "carcass (wall cabinet housing the bed)",
+  "front": "front panels: the visible front of the folded bed, the bed base when unfolded",
+  "mattress": "mattress (a separate mesh only where the model shows it)",
+  "hardware": "lifting mechanism and fittings"
+ },
+ "materials": {
+  "authored": false,
+  "note": "The supplied OBJ/MTL and 3DS files of these models contain only a placeholder material ('None', grey) and no textures; the GLB materials are placeholders of the converter. No colour, decor or finish is taken from the assets."
+ },
+ "models": {
+  "clickbed-o": {
+   "120x200": {
+    "folded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2162,
+       1386,
+       360
+      ],
+      "triangles": 60
+     },
+     "front": {
+      "min": [
+       24.8,
+       21.8,
+       340.8
+      ],
+      "size": [
+       2112.4,
+       1351.4,
+       19.2
+      ],
+      "triangles": 74
+     },
+     "hardware": {
+      "min": [
+       32.7,
+       45.3,
+       142
+      ],
+      "size": [
+       2096.6,
+       1283.4,
+       219
+      ],
+      "triangles": 12880
+     }
+    },
+    "unfolded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2162,
+       1386,
+       360
+      ],
+      "triangles": 60
+     },
+     "front": {
+      "min": [
+       46.2,
+       228.8,
+       142
+      ],
+      "size": [
+       2069.6,
+       19.2,
+       1257.2
+      ],
+      "triangles": 72
+     },
+     "mattress": {
+      "min": [
+       79.1,
+       232.2,
+       177
+      ],
+      "size": [
+       1994.6,
+       225.8,
+       1200
+      ],
+      "triangles": 6458
+     },
+     "hardware": {
+      "min": [
+       35.4,
+       0,
+       129
+      ],
+      "size": [
+       2091.2,
+       1350.6,
+       1270.2
+      ],
+      "triangles": 14936
+     }
+    }
+   },
+   "140x200": {
+    "folded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2162,
+       1586,
+       360
+      ],
+      "triangles": 60
+     },
+     "front": {
+      "min": [
+       24.8,
+       21.8,
+       340.8
+      ],
+      "size": [
+       2112.4,
+       1551.4,
+       19.2
+      ],
+      "triangles": 74
+     },
+     "hardware": {
+      "min": [
+       32.7,
+       45.3,
+       142
+      ],
+      "size": [
+       2096.6,
+       1483.4,
+       219
+      ],
+      "triangles": 12880
+     }
+    },
+    "unfolded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2162,
+       1586,
+       360
+      ],
+      "triangles": 60
+     },
+     "front": {
+      "min": [
+       46.2,
+       228.8,
+       142
+      ],
+      "size": [
+       2069.6,
+       19.2,
+       1457.2
+      ],
+      "triangles": 72
+     },
+     "mattress": {
+      "min": [
+       79.1,
+       259.2,
+       179.9
+      ],
+      "size": [
+       1994.6,
+       225.8,
+       1400
+      ],
+      "triangles": 6458
+     },
+     "hardware": {
+      "min": [
+       35.4,
+       0,
+       129
+      ],
+      "size": [
+       2091.2,
+       1550.6,
+       1470.2
+      ],
+      "triangles": 14936
+     }
+    }
+   },
+   "160x200": {
+    "folded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2162,
+       1786,
+       360
+      ],
+      "triangles": 60
+     },
+     "front": {
+      "min": [
+       24.8,
+       21.8,
+       340.8
+      ],
+      "size": [
+       2112.4,
+       1751.4,
+       19.2
+      ],
+      "triangles": 74
+     },
+     "hardware": {
+      "min": [
+       32.7,
+       45.3,
+       142
+      ],
+      "size": [
+       2096.6,
+       1683.4,
+       219
+      ],
+      "triangles": 12880
+     }
+    },
+    "unfolded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2162,
+       1786,
+       360
+      ],
+      "triangles": 60
+     },
+     "front": {
+      "min": [
+       46.2,
+       228.8,
+       142
+      ],
+      "size": [
+       2069.6,
+       19.2,
+       1657.2
+      ],
+      "triangles": 72
+     },
+     "mattress": {
+      "min": [
+       79.1,
+       259.2,
+       168.5
+      ],
+      "size": [
+       1994.6,
+       225.8,
+       1600
+      ],
+      "triangles": 6458
+     },
+     "hardware": {
+      "min": [
+       35.4,
+       0,
+       129
+      ],
+      "size": [
+       2091.2,
+       1750.6,
+       1670.2
+      ],
+      "triangles": 14936
+     }
+    }
+   },
+   "180x200": {
+    "folded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2162,
+       1986,
+       360
+      ],
+      "triangles": 60
+     },
+     "front": {
+      "min": [
+       24.8,
+       21.8,
+       340.8
+      ],
+      "size": [
+       2112.4,
+       1951.4,
+       19.2
+      ],
+      "triangles": 74
+     },
+     "hardware": {
+      "min": [
+       32.7,
+       45.3,
+       142
+      ],
+      "size": [
+       2096.6,
+       1883.4,
+       219
+      ],
+      "triangles": 12880
+     }
+    },
+    "unfolded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2162,
+       1986,
+       360
+      ],
+      "triangles": 60
+     },
+     "front": {
+      "min": [
+       46.2,
+       228.8,
+       142
+      ],
+      "size": [
+       2069.6,
+       19.2,
+       1857.2
+      ],
+      "triangles": 72
+     },
+     "mattress": {
+      "min": [
+       79.1,
+       259.2,
+       165.3
+      ],
+      "size": [
+       1994.6,
+       225.8,
+       1800
+      ],
+      "triangles": 6458
+     },
+     "hardware": {
+      "min": [
+       35.4,
+       0,
+       129
+      ],
+      "size": [
+       2091.2,
+       1950.6,
+       1870.2
+      ],
+      "triangles": 14936
+     }
+    }
+   },
+   "90x200": {
+    "folded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2162,
+       1086,
+       360
+      ],
+      "triangles": 60
+     },
+     "front": {
+      "min": [
+       24.8,
+       21.8,
+       340.8
+      ],
+      "size": [
+       2112.4,
+       1051.4,
+       19.2
+      ],
+      "triangles": 74
+     },
+     "hardware": {
+      "min": [
+       32.7,
+       45.3,
+       142
+      ],
+      "size": [
+       2096.6,
+       983.4,
+       219
+      ],
+      "triangles": 6712
+     }
+    },
+    "unfolded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2162,
+       1086,
+       360
+      ],
+      "triangles": 60
+     },
+     "front": {
+      "min": [
+       46.2,
+       228.8,
+       142
+      ],
+      "size": [
+       2069.6,
+       19.2,
+       1007.2
+      ],
+      "triangles": 72
+     },
+     "mattress": {
+      "min": [
+       79.1,
+       232.2,
+       199.2
+      ],
+      "size": [
+       1994.6,
+       225.8,
+       916.4
+      ],
+      "triangles": 6458
+     },
+     "hardware": {
+      "min": [
+       35.4,
+       0,
+       129
+      ],
+      "size": [
+       2091.2,
+       1050.6,
+       1008.3
+      ],
+      "triangles": 8768
+     }
+    }
+   }
+  },
+  "clickbed-o-classico": {
+   "140x200": {
+    "folded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2180,
+       1527.7,
+       398.4
+      ],
+      "triangles": 524
+     },
+     "front": {
+      "min": [
+       39.9,
+       45.9,
+       370.5
+      ],
+      "size": [
+       2100.3,
+       1436,
+       27.9
+      ],
+      "triangles": 84
+     }
+    },
+    "unfolded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2180,
+       1727.7,
+       398.4
+      ],
+      "triangles": 524
+     },
+     "front": {
+      "min": [
+       42.3,
+       204.9,
+       152.2
+      ],
+      "size": [
+       2059.8,
+       27.9,
+       1479.8
+      ],
+      "triangles": 12
+     },
+     "mattress": {
+      "min": [
+       64.1,
+       248.7,
+       189.8
+      ],
+      "size": [
+       2052.8,
+       199.5,
+       1400
+      ],
+      "triangles": 22216
+     },
+     "hardware": {
+      "min": [
+       35.9,
+       0,
+       97.5
+      ],
+      "size": [
+       2108.3,
+       664.8,
+       1563.5
+      ],
+      "triangles": 18638
+     }
+    }
+   },
+   "160x200": {
+    "folded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2180,
+       1727.7,
+       398.4
+      ],
+      "triangles": 524
+     },
+     "front": {
+      "min": [
+       39.9,
+       45.9,
+       370.5
+      ],
+      "size": [
+       2100.3,
+       1636,
+       27.9
+      ],
+      "triangles": 84
+     }
+    },
+    "unfolded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2180,
+       1727.7,
+       398.4
+      ],
+      "triangles": 524
+     },
+     "front": {
+      "min": [
+       42.3,
+       204.9,
+       152.2
+      ],
+      "size": [
+       2059.8,
+       27.9,
+       1679.8
+      ],
+      "triangles": 12
+     },
+     "mattress": {
+      "min": [
+       51,
+       240.9,
+       207.3
+      ],
+      "size": [
+       2052.8,
+       199.5,
+       1600
+      ],
+      "triangles": 22216
+     },
+     "hardware": {
+      "min": [
+       35.9,
+       0,
+       97.5
+      ],
+      "size": [
+       2108.3,
+       664.8,
+       1763.5
+      ],
+      "triangles": 18638
+     }
+    }
+   },
+   "180x200": {
+    "folded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2180,
+       1927.7,
+       398.4
+      ],
+      "triangles": 524
+     },
+     "front": {
+      "min": [
+       39.9,
+       45.9,
+       370.5
+      ],
+      "size": [
+       2100.3,
+       1836,
+       27.9
+      ],
+      "triangles": 84
+     }
+    },
+    "unfolded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2180,
+       1927.7,
+       398.4
+      ],
+      "triangles": 524
+     },
+     "front": {
+      "min": [
+       42.3,
+       204.9,
+       152.2
+      ],
+      "size": [
+       2059.8,
+       27.9,
+       1879.8
+      ],
+      "triangles": 12
+     },
+     "mattress": {
+      "min": [
+       51,
+       240.9,
+       186.8
+      ],
+      "size": [
+       2052.8,
+       199.5,
+       1800
+      ],
+      "triangles": 22216
+     },
+     "hardware": {
+      "min": [
+       35.9,
+       0,
+       97.5
+      ],
+      "size": [
+       2108.3,
+       664.8,
+       1963.5
+      ],
+      "triangles": 18638
+     }
+    }
+   }
+  },
+  "clickbed-o-desk": {
+   "140x200": {
+    "folded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2159,
+       1500,
+       1099.3
+      ],
+      "triangles": 120
+     },
+     "front": {
+      "min": [
+       43.5,
+       44.4,
+       570.2
+      ],
+      "size": [
+       2072.5,
+       1412.7,
+       28.3
+      ],
+      "triangles": 276
+     },
+     "hardware": {
+      "min": [
+       35,
+       202.7,
+       297.5
+      ],
+      "size": [
+       2089,
+       1261.4,
+       497.2
+      ],
+      "triangles": 6163
+     }
+    },
+    "unfolded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2174.1,
+       1500,
+       1539.2
+      ],
+      "triangles": 1126
+     },
+     "front": {
+      "min": [
+       47.7,
+       204.9,
+       447
+      ],
+      "size": [
+       2078.2,
+       28.3,
+       1422.7
+      ],
+      "triangles": 276
+     },
+     "mattress": {
+      "min": [
+       86.5,
+       241,
+       456.9
+      ],
+      "size": [
+       1995.9,
+       225.8,
+       1400
+      ],
+      "triangles": 6458
+     },
+     "hardware": {
+      "min": [
+       31.3,
+       0,
+       297.5
+      ],
+      "size": [
+       2110.2,
+       517.3,
+       1572.2
+      ],
+      "triangles": 10920
+     }
+    }
+   },
+   "160x200": {
+    "folded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2159,
+       1700,
+       1099.3
+      ],
+      "triangles": 120
+     },
+     "front": {
+      "min": [
+       43.5,
+       44.4,
+       570.2
+      ],
+      "size": [
+       2072.5,
+       1612.7,
+       28.3
+      ],
+      "triangles": 276
+     },
+     "hardware": {
+      "min": [
+       35,
+       202.7,
+       297.5
+      ],
+      "size": [
+       2089,
+       1461.5,
+       497.2
+      ],
+      "triangles": 6163
+     }
+    },
+    "unfolded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2174.1,
+       1700,
+       1539.2
+      ],
+      "triangles": 1126
+     },
+     "front": {
+      "min": [
+       47.7,
+       204.9,
+       447
+      ],
+      "size": [
+       2078.2,
+       28.3,
+       1622.7
+      ],
+      "triangles": 276
+     },
+     "mattress": {
+      "min": [
+       73.4,
+       241,
+       457.4
+      ],
+      "size": [
+       1995.9,
+       225.8,
+       1600
+      ],
+      "triangles": 6458
+     },
+     "hardware": {
+      "min": [
+       31.3,
+       0,
+       297.5
+      ],
+      "size": [
+       2110.2,
+       517.3,
+       1772.2
+      ],
+      "triangles": 10920
+     }
+    }
+   },
+   "180x200": {
+    "folded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2159,
+       1900,
+       1099.3
+      ],
+      "triangles": 120
+     },
+     "front": {
+      "min": [
+       43.5,
+       44.4,
+       570.2
+      ],
+      "size": [
+       2072.5,
+       1812.7,
+       28.3
+      ],
+      "triangles": 276
+     },
+     "hardware": {
+      "min": [
+       35,
+       202.7,
+       297.5
+      ],
+      "size": [
+       2089,
+       1661.5,
+       497.2
+      ],
+      "triangles": 6163
+     }
+    },
+    "unfolded": {
+     "body": {
+      "min": [
+       0,
+       0,
+       0
+      ],
+      "size": [
+       2174.1,
+       1900,
+       1539.2
+      ],
+      "triangles": 1126
+     },
+     "front": {
+      "min": [
+       47.7,
+       204.9,
+       447
+      ],
+      "size": [
+       2078.2,
+       28.3,
+       1822.7
+      ],
+      "triangles": 276
+     },
+     "mattress": {
+      "min": [
+       92.4,
+       241,
+       451.2
+      ],
+      "size": [
+       1995.9,
+       225.8,
+       1800
+      ],
+      "triangles": 6458
+     },
+     "hardware": {
+      "min": [
+       31.3,
+       0,
+       297.5
+      ],
+      "size": [
+       2110.2,
+       517.3,
+       1972.2
+      ],
+      "triangles": 10920
+     }
+    }
+   }
+  }
+ }
+}

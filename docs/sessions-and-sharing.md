@@ -77,7 +77,8 @@ Browser ──(top-level form post: cart hand-off)──────────
    **unique index**; a collision is retried inside the transaction with a new number. The same transaction
    stores the configuration snapshot that the PDF links to.
 3. The PDF is built with the server's number and the configuration link.
-4. `PUT /api/quotes/{id}`, `POST …/pdf`, `POST …/renderings/{n}`: each part is written once, only by the
+4. `PUT /api/quotes/{id}`, `POST …/pdf`, `POST …/renderings/{n}` (n = 1..6, the quotation gallery images in
+   gallery order; `PUT` carries their references): each part is written once, only by the
    owner, only with the reserved number, and only for the configuration it was reserved with (its
    SHA-256 is compared).
 5. `POST …/email`, `GET …/pdf`, `GET /api/quotes` ("Twoje oferty"): owner only.

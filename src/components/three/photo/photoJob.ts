@@ -1,11 +1,24 @@
 import type { PerspectiveCamera, Scene, Texture } from "three";
 import type { Arrangement } from "@/domain/arrangement/types";
 import type { GpuChoice, PhotoMode } from "./capabilities";
-import { planPhotoViews, toThreeCamera } from "./photoCamera";
+import { WALL_IDS } from "@/domain/room/types";
+import { wallHiddenForCamera } from "../room/roomScene";
+import { coverageCamera, PHOTO_VIEWS, planPhotoViews, toThreeCamera, type PhotoCamera, type PlannedView } from "./photoCamera";
 import { PhotoRenderError, renderPhotoViews, type PhotoBackend, type RenderedPhoto } from "./photoEngine";
 import { buildPhotoScene, type AppearanceDiagnostics, type SceneSnapshot } from "./photoScene";
 import { cachedPhoto, configurationKey, photoCacheEnabled, photoCacheKey, storePhoto, type PhotoRequest } from "./photoService";
 import { resolvePhotoSettings, type PhotoQuality, type PhotoSettings } from "./photoSettings";
+
+/** A view from exactly the given camera (no planning, no reframing); walls behind it are hidden as usual. */
+function exactView(arrangement: Arrangement, c: NonNullable<PhotoRequest["camera"]>, aspect: number): PlannedView {
+  const camera: PhotoCamera = { position: [c.position[0], c.position[1], c.position[2]], target: [c.target[0], c.target[1], c.target[2]], fov: c.fov, aspect, near: 0.05, far: 100 };
+  return { id: "coverage", camera, hiddenWalls: WALL_IDS.filter((w) => wallHiddenForCamera(arrangement.room, w, camera.position)) };
+}
+
+/** Cache identity of a view: a complementary view is identified by its camera, not only its id. */
+function viewKey(id: string, position: readonly number[]): string {
+  return id === "coverage" ? `coverage@${position.map((v) => v.toFixed(3)).join(",")}` : id;
+}
 
 /** What a photo request needs from the app and the browser (injected, so it is testable without a GPU). */
 export interface PhotoJobDeps {
@@ -102,9 +115,18 @@ export async function runPhotoJob(request: PhotoRequest, deps: PhotoJobDeps): Pr
     const { arrangement } = captured;
     const fb = snapshot.furnitureBounds;
     const drawn = fb.isEmpty() ? null : { min: fb.min.toArray() as [number, number, number], max: fb.max.toArray() as [number, number, number] };
-    const views = planPhotoViews(arrangement, request.count, settings.width / settings.height, { drawn, margin: settings.frameMargin });
+    const aspect = settings.width / settings.height;
+    const exact = request.camera;
+    const views: PlannedView[] = exact
+      ? [exactView(arrangement, exact, aspect)]
+      : request.coverage
+      ? [coverageCamera(arrangement, request.coverage.moduleIds, request.coverage.azimuthDeg, request.coverage.elevationDeg, aspect, settings.frameMargin)]
+      : (() => {
+          const planned = planPhotoViews(arrangement, request.view ? PHOTO_VIEWS.length : request.count, aspect, { drawn, margin: settings.frameMargin });
+          return request.view ? planned.filter((v) => v.id === request.view) : planned;
+        })();
     const configuration = configurationKey(arrangement);
-    const keys = views.map((v) => photoCacheKey(configuration, settings, v.id));
+    const keys = views.map((v) => photoCacheKey(configuration, settings, viewKey(v.id, v.camera.position)));
     const reuse = request.reuse !== false && photoCacheEnabled();
     const reused = keys.map((k) => (reuse ? cachedPhoto(k) : undefined));
     const missing = views.filter((_, i) => !reused[i]);
@@ -167,7 +189,7 @@ export async function runPhotoJob(request: PhotoRequest, deps: PhotoJobDeps): Pr
     const published = await Promise.all(results.map(publish));
     if (signal?.aborted) throw new PhotoRenderError("cancelled");
     rendered.forEach((photo) => deps.recordPerformance?.(photo));
-    if (photoCacheEnabled()) rendered.forEach((photo) => storePhoto(photoCacheKey(configuration, settings, photo.viewId), photo));
+    if (photoCacheEnabled()) rendered.forEach((photo) => storePhoto(photoCacheKey(configuration, settings, viewKey(photo.viewId, photo.camera.position)), photo));
     return published;
   } finally {
     snapshot?.dispose();

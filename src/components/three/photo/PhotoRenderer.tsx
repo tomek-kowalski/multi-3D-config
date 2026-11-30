@@ -55,7 +55,7 @@ export function appearanceNote(appearance: AppearanceDiagnostics, locale = useLo
 let prewarming: Promise<void> | null = null;
 
 /**
- * Prepares the fast renderer before it is needed (pointer over "Renderuj obraz"): loads the rendering
+ * Prepares the fast renderer before it is needed (before a reference rendering): loads the rendering
  * code and the HDRI, creates the offscreen renderer with its prefiltered environment and compiles the
  * shader programs of the current scene by rendering one frame of it, then leaves the renderer in the
  * pool, where the photo request picks it up (programs are cached per renderer, so the request's first

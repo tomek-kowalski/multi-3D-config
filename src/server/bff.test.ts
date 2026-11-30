@@ -12,6 +12,7 @@ import { GET as listQuotes, POST as reserveQuote } from "@/app/api/quotes/route"
 import { PUT as storeQuote } from "@/app/api/quotes/[id]/route";
 import { GET as getPdf } from "@/app/api/quotes/[id]/pdf/route";
 import { POST as emailQuote } from "@/app/api/quotes/[id]/email/route";
+import { POST as registerQuote } from "@/app/api/quotes/[id]/inquiry/route";
 import { readBffConfig } from "./config";
 import { canonicalRequest } from "./wordpress";
 
@@ -196,11 +197,11 @@ describe("signed server-to-server calls", () => {
     expect(wpCalls).toHaveLength(3);
   });
 
-  it("e-mails an existing link of this session only (WordPress decides by the session owner)", async () => {
-    wpAnswers.push(wpJson(200, { sent: true }));
+  it("\"send link by e-mail\" is a concept: checked by WordPress for the session owner, nothing sent", async () => {
+    wpAnswers.push(wpJson(200, { sent: false, concept: true }));
     const token = "T".repeat(43);
     const res = await emailShare(request("/api/shares/email", { session: SID_A, json: { token, email: " klient@example.pl ", locale: "pl" } }));
-    expect(await res.json()).toEqual({ sent: true });
+    expect(await res.json()).toEqual({ sent: false, concept: true });
     expect(JSON.parse(wpCalls[0].body)).toEqual({ token_hash: createHash("sha256").update(token).digest("hex"), link: `${ORIGIN}/c/${token}`, email: "klient@example.pl", locale: "pl" });
     expect((await emailShare(request("/api/shares/email", { session: SID_A, json: { token, email: "x@y.pl\r\nBcc: z@w.pl" } }))).status).toBe(422);
   });
@@ -225,11 +226,37 @@ describe("signed server-to-server calls", () => {
 
     wpAnswers.push(wpJson(201, { stored: true }));
     const quote = { format: "multi3d-quote", number: "OF-20261124-7K3QZD", order: { arrangement: toSnapshotDocument({ arrangement: a, presentation: {} }).arrangement } };
-    const stored = await storeQuote(request(`/api/quotes/${ID}`, { method: "PUT", session: SID_A, json: { quote, renderings: [{}] } }), params({ id: ID }));
+    const stored = await storeQuote(
+      request(`/api/quotes/${ID}`, { method: "PUT", session: SID_A, json: { quote, renderings: [{ source: "ai" }], configurationUrl: body.configurationUrl } }),
+      params({ id: ID }),
+    );
     expect(stored.status).toBe(201);
     const put = JSON.parse(wpCalls[1].body);
+    // WordPress keeps the link only if its token hashes to the quotation's snapshot.
+    expect(put.configuration_url).toBe(body.configurationUrl);
+    // A malformed document still stores (WordPress then renders a plain list).
+    expect(typeof put.text).toBe("string");
     expect(put.arrangement_sha256).toBe(reserved.arrangement_sha256); // WordPress compares the two
     expect(wpCalls[1].url).toContain(encodeURIComponent(`/multi3d/v1/quotes/${ID}`));
+  });
+
+  it("registers a quotation as an inquiry before the PDF is downloaded, and relays refusals", async () => {
+    expect((await registerQuote(request(`/api/quotes/x/inquiry`, { session: SID_A, json: { delivery: "pdf" } }), params({ id: "OF-20261124-7K3Q" }))).status).toBe(404);
+    expect((await registerQuote(request(`/api/quotes/x/inquiry`, { session: SID_A, json: { delivery: "fax" } }), params({ id: ID }))).status).toBe(400);
+    expect((await registerQuote(request(`/api/quotes/x/inquiry`, { json: { delivery: "pdf" } }), params({ id: ID }))).status).toBe(401);
+    expect(wpCalls).toHaveLength(0);
+
+    wpAnswers.push(wpJson(201, { registered: true, created: true, delivery: "pdf" }));
+    const ok = await registerQuote(request(`/api/quotes/${ID}/inquiry`, { session: SID_A, json: { delivery: "pdf" } }), params({ id: ID }));
+    expect(ok.status).toBe(201);
+    expect(await ok.json()).toEqual({ registered: true, delivery: "pdf" });
+    expect(wpCalls[0].url).toContain(encodeURIComponent(`/multi3d/v1/quotes/${ID}/inquiry`));
+    expect(verifySignature(wpCalls[0])).toBe(true);
+
+    wpAnswers.push(wpJson(500, { code: "inquiry_failed" }));
+    const refused = await registerQuote(request(`/api/quotes/${ID}/inquiry`, { session: SID_A, json: { delivery: "pdf" } }), params({ id: ID }));
+    expect(refused.status).toBe(500);
+    expect(await refused.json()).toEqual({ code: "inquiry_failed" });
   });
 
   it("does not reveal WordPress authentication failures to the browser", async () => {

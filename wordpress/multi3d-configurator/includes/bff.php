@@ -26,7 +26,7 @@ defined( 'ABSPATH' ) || exit;
 
 const MULTI3D_BFF_SIGNATURE_VERSION = 'multi3d-bff-v1';
 const MULTI3D_BFF_MAX_SKEW          = 300;
-const MULTI3D_DB_VERSION            = '2';
+const MULTI3D_DB_VERSION            = '3';
 const MULTI3D_TOKEN_RE              = '/^[A-Za-z0-9_-]{43}$/';
 const MULTI3D_UUID_RE               = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/';
 const MULTI3D_HASH_RE               = '/^[0-9a-f]{64}$/';
@@ -203,6 +203,10 @@ function multi3d_install_schema() {
   KEY status_expires (status,expires_at)
 ) ENGINE=InnoDB {$charset};"
 	);
+	// Ledger of paid AI generations (includes/ai-budget.php).
+	if ( function_exists( 'multi3d_ai_install_schema' ) ) {
+		multi3d_ai_install_schema();
+	}
 	update_option( 'multi3d_db_version', MULTI3D_DB_VERSION, false );
 }
 

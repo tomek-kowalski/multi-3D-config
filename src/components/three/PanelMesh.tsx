@@ -4,11 +4,12 @@ import { Edges } from "@react-three/drei";
 import type { ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import type { Mesh } from "three";
-import type { PanelPart, PanelType, Vector3Mm } from "@/domain/geometry/types";
+import { PANEL_GRAIN } from "@/domain/geometry/grain";
+import type { PanelPart, Vector3Mm } from "@/domain/geometry/types";
 import { cabinetFinishSelection } from "@/domain/materials/bindings";
 import type { MeshMaterialBinding } from "@/domain/materials/contracts";
 import { getMaterialAppearance } from "./materialAppearance";
-import { partMapping, patternOffsetM, unitBoxWithMetreUvs, type Axis } from "./materials/physicalUv";
+import { partMapping, patternOffsetM, unitBoxWithMetreUvs } from "./materials/physicalUv";
 import { useMaterialSlots } from "./materials/useMaterialSlots";
 import { photoTag } from "./photo/tags";
 import { mmToM } from "./units";
@@ -18,27 +19,8 @@ export const CLICK_TOLERANCE_PX = 4;
 
 const ORIGIN: Vector3Mm = { x: 0, y: 0, z: 0 };
 
-/**
- * Grain direction (texture u) of each part type, as boards are cut: sides, dividers, back panels and
- * doors run vertically; tops, bottoms, shelves, plinths and every drawer front horizontally (one
- * direction across a drawer bank); drawer box parts along their length. Independent of the part's
- * aspect ratio, so resizing never turns the grain.
- */
-export const PANEL_GRAIN: Readonly<Record<PanelType, Axis>> = {
-  "left-side": "y",
-  "right-side": "y",
-  divider: "y",
-  "back-panel": "y",
-  door: "y",
-  top: "x",
-  bottom: "x",
-  shelf: "x",
-  plinth: "x",
-  "drawer-front": "x",
-  "drawer-back": "x",
-  "drawer-bottom": "x",
-  "drawer-side": "z",
-};
+/** Grain direction of each part type (domain/geometry/grain.ts, shared with the AI scene description). */
+export { PANEL_GRAIN };
 
 interface PanelMeshProps {
   panel: PanelPart;

@@ -7,7 +7,8 @@
  *                                    Stores a new snapshot owned by the calling session.
  * - POST /multi3d/v1/shares/lookup   {token_hash} → {snapshot, created_at, expires_at}; 404 / 410 (expired)
  *                                    Read-only. Never returns the owner, quotation, cart or e-mail data.
- * - POST /multi3d/v1/shares/email    {token_hash, link, email, locale} → {sent}
+ * - POST /multi3d/v1/shares/email    {token_hash, link, email, locale} → {sent: false, concept: true}: a concept,
+ *                                    checked but not sent (for now WordPress sends no e-mail)
  *                                    Sends an existing link of the calling session (no new snapshot).
  *                                    The address is not stored.
  *
@@ -147,28 +148,8 @@ function multi3d_rest_email_share( WP_REST_Request $request ) {
 		|| multi3d_rate_limited( 'share_mail_s', $owner, MULTI3D_SHARE_EMAILS_PER_DAY_SESSION, DAY_IN_SECONDS ) ) {
 		return multi3d_error( 'rate_limited', 429 );
 	}
-	$site    = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
-	$until   = gmdate( 'Y-m-d', strtotime( $share['expires_at'] . ' UTC' ) );
-	$subject = 'en' === $locale ? sprintf( 'Furniture configuration – %s', $site ) : sprintf( 'Konfiguracja mebli – %s', $site );
-	$message = 'en' === $locale
-		? sprintf(
-			"Hello,\n\nhere is a link to a furniture configuration prepared in our configurator:\n%s\n\nThe configuration is available for %d days (until %s). Anyone with this link can open it and change their own copy; the original stays unchanged.\nThe link is not a binding price offer: current shop prices are shown when it is opened.\n\n%s\n%s",
-			$link,
-			MULTI3D_SHARE_RETENTION_DAYS,
-			$until,
-			$site,
-			home_url( '/' )
-		)
-		: sprintf(
-			"Dzień dobry,\n\nprzesyłamy link do konfiguracji mebli przygotowanej w naszym konfiguratorze:\n%s\n\nKonfiguracja jest dostępna przez %d dni (do %s). Każda osoba, która ma ten link, może ją otworzyć i zmieniać własną kopię; oryginał pozostaje bez zmian.\nLink nie jest wiążącą ofertą cenową: przy otwarciu pokazywane są aktualne ceny ze sklepu.\n\n%s\n%s",
-			$link,
-			MULTI3D_SHARE_RETENTION_DAYS,
-			$until,
-			$site,
-			home_url( '/' )
-		);
-	$sent = wp_mail( $email, $subject, $message, array( 'Content-Type: text/plain; charset=UTF-8' ) );
-	return $sent ? multi3d_json( array( 'sent' => true ) ) : multi3d_error( 'email_failed', 502 );
+	// CONCEPT for now: WordPress sends no e-mail. The request is checked (owner, link, rate limit) and nothing is sent.
+	return multi3d_json( array( 'sent' => false, 'concept' => true ) );
 }
 
 add_action(

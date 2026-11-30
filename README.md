@@ -75,20 +75,29 @@ WooCommerce stays the only source of products and prices; the configurator store
 
 The plugin is in `wordpress/multi3d-configurator`. Copy it to `wp-content/plugins` and activate it. Optionally define `MULTI3D_ALLOWED_ORIGIN` in `wp-config.php` for cross-origin price reads.
 
-## Quotations ("Drukuj ofertę")
+## Quotations ("Oferta")
 
-The order dialog has two tabs: **Cały układ (N)** (cart hand-off of the complete arrangement) and
-**Drukuj ofertę**. A quotation always covers the whole arrangement:
+The footer has two buttons, **Oferta** and **Zamówienie**, opening one dialog on its quotation tab
+(**Oferta**) or its ordering tab (**Cały układ (N)**, cart hand-off of the complete arrangement); the
+dialog title follows the active tab. A quotation always covers the whole arrangement:
 
-1. the arrangement is validated (`buildOrder`) and priced with WooCommerce Store API prices
+1. the quotation's **visualization gallery** (`QuoteGallery.tsx`, state in `useQuoteGalleryStore`, kept
+   across tabs and dialog reopenings, cleared by "Nowa konfiguracja") holds **AI photographs only**:
+   "Wygeneruj wizualizację 3D" generates them from the configuration data (see below); one photograph is
+   exactly one gallery entry. Its comparison reference (the configuration rendered locally from the same
+   camera) is internal metadata of that entry: no thumbnail, no own controls, never counted, never in a
+   PDF. There is no customer-facing local rendering ("Dodaj wizualizację" and "Renderuj obraz" are gone).
+   Images of an earlier configuration are marked and never quoted;
+2. the context options (pora dnia, styl oświetlenia, typ pomieszczenia, elementy dekoracyjne, obecność
+   osób, dodatkowe instrukcje) are for the AI photograph only and never touch the arrangement or prices;
+   visualizations are **optional**: without an accepted photograph, saving or sending asks "Oferta bez
+   wizualizacji" first, and the PDF then has no image section at all;
+3. the arrangement is validated (`buildOrder`) and priced with WooCommerce prices
    (`src/domain/commerce/quote.ts`). There is no pricing logic: a line the shop does not price shows
    "cena do potwierdzenia", and product options are priced by the shop in the cart;
-2. 1–3 renderings (front right, front left, front) are captured from the live Three.js scene in
-   presentation mode: no selection, collision, envelope, label or editing overlays, and walls between
-   the camera and the furniture hidden. The previous camera, canvas size and UI state are restored
-   afterwards (`src/components/three/presentation`);
-3. one PDF is built with jsPDF and the embedded DejaVu Sans (Polish characters; `public/fonts`), then
-   either downloaded or sent by e-mail. Both actions use the same cached quotation.
+4. one PDF is built with jsPDF and the embedded DejaVu Sans (Polish characters; `public/fonts`) from the
+   accepted AI photographs in gallery order (own aspect ratio each, nothing re-rendered), then downloaded or
+   registered for e-mail. Both use the same cached quotation, stored and registered once.
 
 Quotations are stored through the configurator's own server (BFF route handlers in `src/app/api`),
 which signs every call to the WordPress plugin. The server assigns the internal id (UUID) and a unique
@@ -96,6 +105,31 @@ number, and the PDF contains a link to the quoted configuration. A quotation is 
 anonymous browser session that created it. The quotation JSON (configuration plus pricing snapshot) is
 post meta; the PDF and renderings are files in a protected uploads folder. Temporary quotations expire
 after 60 days (daily WP-Cron); ordered ones are kept, and the order gets its own copy.
+
+## AI photographs generated from the configuration data (OpenAI, paid — disabled by default)
+
+Flow: configuration snapshot → scene export (`src/domain/visualization/scene.ts`, schema `multi3d-scene` v2)
+→ schema validation → prompt (permanent Markdown + scene JSON + styling + delimited customer notes) →
+`POST /v1/images/generations` (text-to-image) → deterministic output checks → gallery (pending review).
+Nothing is rendered, captured or uploaded for the generation. Afterwards the gallery renders a local
+reference of the configuration from exactly the scene camera of the request (never sent anywhere), shown in
+"Porównanie" next to the AI photograph so the customer can check it.
+
+- **Scene**: built on the server from the validated snapshot, only from the existing models — room and
+  openings (`roomScene.openingParts`), every cabinet panel and handle (`buildFurniture`, `PANEL_GRAIN`),
+  wall-bed carcass/platform/desk per state (model geometry) and mattress (spec sheets), materials from the
+  material registry (decor, colour, roughness, metalness, clearcoat, sheen, texture), WooCommerce attributes
+  (`commercialFacts`), camera (photo-camera planner / current 3D view), styling. Unknown values are `null`.
+- **Model**: `gpt-image-2.6-sunburst`, quality high, complexity high, 2048×1152, n = 1, PNG; no streaming, no
+  partial images, no automatic retries (`src/server/visualization/pricing.ts`).
+- **Prompts**: `src/server/prompts/*.md`, mandatory for every request, versioned by content hash.
+- **Ledger** (`includes/ai-budget.php`): records every call (usage, calculated cost, receipt) and reuses an
+  identical completed result (cache identity: scene hash, notes, prompt version, model, settings). No
+  spending or rate limits.
+- **Review**: deterministic checks (PNG, 16:9, size, receipt hash) are automatic; the picture's content is
+  checked by the customer (accept/reject). Only accepted images can be quoted; the shop verifies the receipt.
+- **Enable** (server env): `VISUALIZATION_AI_PROVIDER=openai`, `OPENAI_API_KEY`, and separately
+  `VISUALIZATION_AI_PAID_ENABLED=true`.
 
 ## Sessions, "Nowa konfiguracja" and "Udostępnij konfigurację"
 

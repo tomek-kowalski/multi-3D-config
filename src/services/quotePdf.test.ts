@@ -8,7 +8,7 @@ import type { Arrangement } from "@/domain/arrangement/types";
 import { buildQuote, type PriceLookup } from "@/domain/commerce/quote";
 import { DEFAULT_ROOM } from "@/domain/room/defaults";
 import { isMessageKey, translate } from "@/i18n";
-import { buildQuotePdf, type PdfFonts } from "./quotePdf";
+import { buildQuotePdf, fitImage, type PdfFonts } from "./quotePdf";
 
 const FONT_DIR = join(__dirname, "../../public/fonts");
 const fonts: PdfFonts = {
@@ -94,11 +94,24 @@ describe("quotation PDF", () => {
     }
   });
 
-  it("says how each rendering was made: a rasterized image is never captioned as path traced", async () => {
+  it("captions every image as an AI photograph generated from the configuration data", async () => {
     const { text } = await readPdf(buildQuotePdf({ quote: quote(), images: [image(), image("raster")], fonts, t, locale: "pl-PL" }));
     const flat = text.replace(/\s+/g, " ");
-    expect(flat).toContain("Wizualizacja 1 z 2 — fotorealistyczny rendering (path tracing, 192 próbek na piksel)");
-    expect(flat).toContain("Wizualizacja 2 z 2 — szybki rendering PBR (rasteryzacja z oświetleniem HDRI, miękkimi cieniami i okluzją otoczenia, bez path tracingu)");
+    expect(flat).toContain("Wizualizacja 1 z 2 — zdjęcie poglądowe wygenerowane przez AI");
+    expect(flat).toContain("Wizualizacja 2 z 2 — zdjęcie poglądowe wygenerowane przez AI");
+    expect(flat).not.toMatch(/path tracing|rendering PBR/);
+  });
+
+  it("without images: no image, no caption, no placeholder and no extra page", async () => {
+    const without = await readPdf(buildQuotePdf({ quote: quote(), images: [], fonts, t, locale: "pl-PL" }));
+    const withOne = await readPdf(buildQuotePdf({ quote: quote(), images: [image()], fonts, t, locale: "pl-PL" }));
+    expect(without.images).toBe(0);
+    expect(without.text).not.toMatch(/Wizualizacja/);
+    expect(without.pages).toBe(1);
+    expect(withOne.pages).toBeGreaterThanOrEqual(without.pages);
+    // The modules heading follows the header directly.
+    const flat = without.text.replace(/\s+/g, " ");
+    expect(flat.indexOf("Meble w ofercie")).toBeGreaterThan(flat.indexOf("Oferta tymczasowa"));
   });
 
   it("includes exactly the given renderings", async () => {
@@ -113,5 +126,18 @@ describe("quotation PDF", () => {
     const { text } = await readPdf(buildQuotePdf({ quote: quote(), images: [], fonts, t: en, locale: "en-GB" }));
     expect(text).toContain("Quotation number");
     expect(text).toContain("Modular cabinet");
+  });
+});
+
+describe("gallery images in the PDF", () => {
+  it("keeps each image's aspect ratio, within the content width and one page", () => {
+    const ratio = (s: { width: number; height: number }) => s.height / s.width;
+    const wide = fitImage(1920, 1080);
+    expect(wide.width).toBeCloseTo(178); // full content width
+    expect(ratio(wide)).toBeCloseTo(1080 / 1920);
+    const tall = fitImage(1080, 1920); // portrait: limited by the page height, not stretched
+    expect(tall.height).toBeLessThanOrEqual(297 - 2 * 16 - 14 + 1e-9);
+    expect(tall.width).toBeLessThan(178);
+    expect(ratio(tall)).toBeCloseTo(1920 / 1080);
   });
 });

@@ -122,7 +122,36 @@ function reserve( $session, $sha = null, $token = null ) {
 	return $response;
 }
 
-function store_quote( $session, $id, $number, $sha = null ) {
+/** PNG bytes of gallery image n in the fixtures. */
+function quote_png( $n ) {
+	return "\x89PNG\r\n\x1a\n{$n}";
+}
+
+/** An accepted AI photograph of the gallery with a completed generation receipt of `$session` for `$sha`. */
+function ai_image( $session, $sha, $png, $gallery_id ) {
+	return array(
+		'view'        => 'front',
+		'galleryId'   => $gallery_id,
+		'source'      => 'ai',
+		'review'      => 'accepted',
+		'enhancement' => array(
+			'receiptId' => ai_completed_receipt( $session, $sha, $png ),
+			'imageHash' => hash( 'sha256', $png ),
+			'provider'  => 'test-provider',
+			'model'     => null,
+			'width'     => 2048,
+			'height'    => 1152,
+		),
+	);
+}
+
+/** Stores the reserved quotation with `$images` accepted AI photographs (image n is quote_png( n )). */
+function store_quote( $session, $id, $number, $sha = null, $images = 1 ) {
+	$sha  = $sha ?? str_repeat( 'a', 64 );
+	$list = array();
+	for ( $n = 1; $n <= $images; $n++ ) {
+		$list[] = ai_image( $session, $sha, quote_png( $n ), "g-{$n}" );
+	}
 	return call(
 		'PUT',
 		"/multi3d/v1/quotes/{$id}",
@@ -130,8 +159,8 @@ function store_quote( $session, $id, $number, $sha = null ) {
 		array(
 			'number'             => $number,
 			'quote'              => json_encode( array( 'format' => 'multi3d-quote', 'number' => $number, 'total' => 100 ) ),
-			'renderings'         => json_encode( array( array( 'view' => 'front' ) ) ),
-			'arrangement_sha256' => $sha ?? str_repeat( 'a', 64 ),
+			'renderings'         => json_encode( $list ),
+			'arrangement_sha256' => $sha,
 		)
 	);
 }
@@ -140,6 +169,13 @@ function full_quote( $session ) {
 	$r = reserve( $session );
 	$q = $r->get_data();
 	store_quote( $session, $q['id'], $q['number'] );
+	call( 'POST', "/multi3d/v1/quotes/{$q['id']}/pdf", $session, "%PDF-1.7 test quote {$q['number']}" );
+	return $q;
+}
+
+function full_quote_without_images( $session ) {
+	$q = reserve( $session )->get_data();
+	store_quote( $session, $q['id'], $q['number'], null, 0 );
 	call( 'POST', "/multi3d/v1/quotes/{$q['id']}/pdf", $session, "%PDF-1.7 test quote {$q['number']}" );
 	return $q;
 }
@@ -163,7 +199,8 @@ test(
 	'installs the tables with unique indexes for quotation numbers and token hashes',
 	function () {
 		global $wpdb;
-		same( '2', get_option( 'multi3d_db_version' ), 'schema version recorded' );
+		same( '3', get_option( 'multi3d_db_version' ), 'schema version recorded' );
+		check( null !== $wpdb->get_var( "SELECT COUNT(*) FROM wp_multi3d_ai_ledger" ), 'AI generation ledger table installed' );
 		$row = array( 'id' => multi3d_uuid4(), 'number' => 'OF-20260101-AAAAAA', 'owner_hash' => str_repeat( 'b', 64 ), 'arrangement_sha256' => str_repeat( 'c', 64 ), 'status' => 'reserved', 'created_at' => multi3d_now_utc() );
 		check( false !== $wpdb->insert( multi3d_table( 'quotes' ), $row ), 'first insert' );
 		$row['id'] = multi3d_uuid4();
@@ -269,6 +306,9 @@ test(
 		same( 404, call( 'POST', "/multi3d/v1/quotes/{$id}/pdf", $B, '%PDF-1.7 forged' )->get_status(), 'B cannot upload the PDF' );
 		same( 201, call( 'POST', "/multi3d/v1/quotes/{$id}/pdf", $A, '%PDF-1.7 genuine' )->get_status(), 'A uploads the PDF' );
 		same( 404, call( 'GET', "/multi3d/v1/quotes/{$id}/pdf", $B )->get_status(), 'B cannot read the PDF' );
+		same( 409, call( 'GET', "/multi3d/v1/quotes/{$id}/pdf", $A )->get_status(), 'not handed out before it is registered' );
+		same( 404, call( 'POST', "/multi3d/v1/quotes/{$id}/inquiry", $B, array( 'delivery' => 'pdf' ) )->get_status(), 'B cannot register it' );
+		same( 201, call( 'POST', "/multi3d/v1/quotes/{$id}/inquiry", $A, array( 'delivery' => 'pdf' ) )->get_status(), 'A registers it' );
 		same( 200, call( 'GET', "/multi3d/v1/quotes/{$id}/pdf", $A )->get_status(), 'A reads the PDF' );
 		same( 404, call( 'POST', "/multi3d/v1/quotes/{$id}/email", $B, array( 'email' => 'attacker@example.com' ) )->get_status(), 'B cannot e-mail it' );
 		same( 404, call( 'POST', "/multi3d/v1/quotes/{$id}/cart-claim", $B )->get_status(), 'B cannot claim it' );
@@ -295,7 +335,8 @@ test(
 		same( 200, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/pdf", $A, '%PDF-1.7 second' )->get_status(), 'PDF write-once' );
 		same( '%PDF-1.7 first', file_get_contents( multi3d_quote_dir( $q['id'] ) . '/quote.pdf' ), 'first PDF kept' );
 		same( 422, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/renderings/2", $A, "\x89PNG\r\n\x1a\nX" )->get_status(), 'only the declared renderings' );
-		same( 201, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/renderings/1", $A, "\x89PNG\r\n\x1a\nX" )->get_status(), 'rendering stored' );
+		same( 404, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/renderings/7", $A, "\x89PNG\r\n\x1a\nX" )->get_status(), 'at most 6 gallery images' );
+		same( 201, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/renderings/1", $A, quote_png( 1 ) )->get_status(), 'rendering stored' );
 		$row = rows( 'quotes', "id = '{$q['id']}'" )[0];
 		same( 'stored', $row['status'], 'status' );
 		same( multi3d_utc_plus_days( 60, $row['created_at'] ), $row['expires_at'], '60-day retention' );
@@ -304,24 +345,301 @@ test(
 );
 
 test(
-	'e-mails the stored PDF of the owner, reports failures and rate-limits',
+	'a quotation without visualizations is valid',
+	function () use ( $A ) {
+		$q = reserve( $A )->get_data();
+		same( 201, store_quote( $A, $q['id'], $q['number'], null, 0 )->get_status(), 'no image' );
+		same( 422, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/renderings/1", $A, quote_png( 1 ) )->get_status(), 'no image file to add' );
+	}
+);
+
+test(
+	'only AI photographs are quotation images: a local rendering is refused',
+	function () use ( $A ) {
+		$q = reserve( $A )->get_data();
+		foreach ( array( array( 'view' => 'front' ), array( 'view' => 'front', 'source' => 'rendering' ) ) as $local ) {
+			$r = call(
+				'PUT',
+				"/multi3d/v1/quotes/{$q['id']}",
+				$A,
+				array(
+					'number'             => $q['number'],
+					'quote'              => json_encode( array( 'format' => 'multi3d-quote', 'number' => $q['number'], 'total' => 100 ) ),
+					'renderings'         => json_encode( array( $local ) ),
+					'arrangement_sha256' => str_repeat( 'a', 64 ),
+				)
+			);
+			same( 422, $r->get_status(), 'local rendering refused' );
+		}
+	}
+);
+
+test(
+	'a quotation gallery holds 0 to 6 images, each stored once',
+	function () use ( $A ) {
+		$q = reserve( $A )->get_data();
+		same( 422, store_quote( $A, $q['id'], $q['number'], null, 7 )->get_status(), 'seven images' );
+		same( 201, store_quote( $A, $q['id'], $q['number'], null, 6 )->get_status(), 'six images' );
+		for ( $n = 1; $n <= 6; $n++ ) {
+			same( 201, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/renderings/{$n}", $A, "\x89PNG\r\n\x1a\n{$n}" )->get_status(), "image {$n} stored" );
+		}
+		same( 200, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/renderings/6", $A, "\x89PNG\r\n\x1a\nother" )->get_status(), 'write-once' );
+		same( "\x89PNG\r\n\x1a\n6", file_get_contents( multi3d_quote_dir( $q['id'] ) . '/render-6.png' ), 'first file kept' );
+	}
+);
+
+test(
+	'e-mail delivery is a concept: the owner registers it, nothing is ever sent, it is rate-limited',
 	function () use ( $A ) {
 		global $wpdb;
 		$wpdb->query( 'DELETE FROM stub_mail' );
 		$q = full_quote( $A );
 		same( 422, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/email", $A, array( 'email' => "x@y.pl\r\nBcc: z@w.pl" ) )->get_status(), 'header injection rejected' );
-		same( 200, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/email", $A, array( 'email' => 'klient@example.pl' ) )->get_status(), 'sent' );
-		$mail = mails()[0];
-		same( 'klient@example.pl', $mail['recipient'], 'recipient' );
-		check( false !== strpos( $mail['subject'], $q['number'] ), 'number in the subject' );
-		same( true, json_decode( $mail['attachments'], true )[0]['pdf'], 'the stored PDF is attached' );
-		update_option( 'stub_mail_fail', true );
-		same( 502, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/email", $A, array( 'email' => 'klient@example.pl' ) )->get_status(), 'delivery failure reported' );
-		update_option( 'stub_mail_fail', false );
-		for ( $i = 0; $i < 3; $i++ ) {
+		$r = call( 'POST', "/multi3d/v1/quotes/{$q['id']}/email", $A, array( 'email' => 'klient@example.pl' ) );
+		same( 200, $r->get_status(), 'registered' );
+		same( array( 'registered' => true, 'sent' => false, 'concept' => true, 'delivery' => 'email' ), $r->get_data(), 'answer says nothing was sent' );
+		same( 0, count( mails() ), 'no e-mail sent' );
+		for ( $i = 0; $i < 4; $i++ ) {
 			call( 'POST', "/multi3d/v1/quotes/{$q['id']}/email", $A, array( 'email' => 'klient@example.pl' ) );
 		}
-		same( 429, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/email", $A, array( 'email' => 'klient@example.pl' ) )->get_status(), 'rate-limited per address' );
+		same( 429, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/email", $A, array( 'email' => 'klient@example.pl' ) )->get_status(), 'rate-limited' );
+		same( 0, count( mails() ), 'still no e-mail sent' );
+	}
+);
+
+// ---------------------------------------------------------------- quotation inquiries
+
+function inquiries( $quote_id = null ) {
+	global $wpdb;
+	$sql = "SELECT p.* FROM wp_posts p WHERE p.post_type = 'multi3d_enquiry'";
+	if ( null !== $quote_id ) {
+		$sql .= $wpdb->prepare( " AND p.ID IN (SELECT post_id FROM wp_postmeta WHERE meta_key = '_multi3d_quote_inquiry' AND meta_value = %s)", $quote_id );
+	}
+	return $wpdb->get_results( $sql );
+}
+
+function quote_with_link( $session, &$link ) {
+	$tok     = token();
+	$link    = "https://konfigurator.test/c/{$tok}";
+	$q       = reserve( $session, null, $tok )->get_data();
+	$first   = ai_completed_receipt( $session, str_repeat( 'a', 64 ), "\x89PNG\r\n\x1a\nai-1" );
+	$receipt = ai_completed_receipt( $session, str_repeat( 'a', 64 ), "\x89PNG\r\n\x1a\nai-2" );
+	call(
+		'PUT',
+		"/multi3d/v1/quotes/{$q['id']}",
+		$session,
+		array(
+			'number'             => $q['number'],
+			'quote'              => json_encode(
+				array(
+					'format'   => 'multi3d-quote',
+					'number'   => $q['number'],
+					'currency' => 'PLN',
+					'total'    => 1234.5,
+					'modules'  => array( array( 'moduleId' => 'm1', 'typeId' => 'wardrobe', 'lines' => array( array( 'reference' => 'SKU-1', 'quantity' => 2, 'unitPrice' => 617.25 ) ) ) ),
+					'order'    => array( 'arrangement' => array( 'modules' => array( array( 'id' => 'm1' ) ) ) ),
+				)
+			),
+			// Gallery: two accepted AI photographs (each its own size and options).
+			'renderings'         => json_encode(
+				array(
+					array(
+						'width'       => 1920,
+						'height'      => 1080,
+						'view'        => 'front-right',
+						'galleryId'   => 'g-1',
+						'source'      => 'ai',
+						'review'      => 'accepted',
+						'enhancement' => array(
+							'receiptId' => $first,
+							'imageHash' => hash( 'sha256', "\x89PNG\r\n\x1a\nai-1" ),
+							'provider'  => 'test-provider',
+							'model'     => null,
+							'width'     => 2048,
+							'height'    => 1152,
+						),
+					),
+					array(
+						'width'       => 1920,
+						'height'      => 1080,
+						'view'        => 'front-left',
+						'galleryId'   => 'g-2',
+						'source'      => 'ai',
+						'review'      => 'accepted',
+						'enhancement' => array(
+							'receiptId' => $receipt,
+							'imageHash' => hash( 'sha256', "\x89PNG\r\n\x1a\nai-2" ),
+							'provider' => 'test-provider',
+							'model'    => null,
+							'width'    => 2048,
+							'height'   => 1152,
+							'options'  => array( 'timeOfDay' => 'evening', 'lighting' => 'warm', 'roomType' => 'bedroom', 'decor' => 'minimal', 'people' => 'none', 'instructions' => '<b>rośliny</b>' ),
+						),
+					),
+				)
+			),
+			'arrangement_sha256' => str_repeat( 'a', 64 ),
+			'text'               => "MEBEL 1: Szafa (moduł m1)\n   - 2 × SKU-1: 617,25 zł/szt.\nSUMA (brutto): 1 234,50 zł",
+			'configuration_url'  => $link,
+		)
+	);
+	call( 'POST', "/multi3d/v1/quotes/{$q['id']}/pdf", $session, '%PDF-1.7 inquiry test' );
+	return $q;
+}
+
+test(
+	'a downloaded quotation is registered as one inquiry with the complete quotation',
+	function () use ( $A ) {
+		$q = quote_with_link( $A, $link );
+		same( 400, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/inquiry", $A, array( 'delivery' => 'fax' ) )->get_status(), 'unknown delivery method' );
+		same( 0, count( inquiries( $q['id'] ) ), 'nothing registered by a bad request' );
+		$r = call( 'POST', "/multi3d/v1/quotes/{$q['id']}/inquiry", $A, array( 'delivery' => 'pdf' ) );
+		same( 201, $r->get_status(), 'registered' );
+		same( 'pdf', $r->get_data()['delivery'], 'delivery reported' );
+		$posts = inquiries( $q['id'] );
+		same( 1, count( $posts ), 'one record' );
+		$post = $posts[0];
+		$id   = (int) $post['ID'];
+		same( 'private', $post['post_status'], 'private record' );
+		check( 0 === strpos( $post['post_title'], $q['number'] ), 'titled with the quotation number' );
+		same( 'pdf', get_post_meta( $id, '_multi3d_delivery' ), 'delivery method' );
+		same( $q['number'], get_post_meta( $id, '_multi3d_enquiry_number' ), 'quotation reference' );
+		same( $q['id'], get_post_meta( $id, '_multi3d_quote_id' ), 'quotation id' );
+		same( 'quote', get_post_meta( $id, '_multi3d_source' ), 'source' );
+		same( $link, get_post_meta( $id, '_multi3d_configuration_url' ), 'verified configuration link' );
+		$quote = json_decode( get_post_meta( $id, '_multi3d_quote' ), true );
+		same( 1234.5, $quote['total'], 'total value copied' );
+		same( 2, $quote['modules'][0]['lines'][0]['quantity'], 'products and quantities copied' );
+		same( 'm1', $quote['order']['arrangement']['modules'][0]['id'], 'complete configuration copied' );
+		$vis = json_decode( get_post_meta( $id, '_multi3d_visualizations' ), true );
+		same( 2, count( $vis['renderings'] ), 'rendering references' );
+		same( array( 'g-1', 'g-2' ), array_column( $vis['gallery'], 'gallery_id' ), 'gallery references in gallery order' );
+		same( array( 'render-1.png', 'render-2.png' ), array_column( $vis['gallery'], 'file' ), 'gallery files' );
+		same( array( 'ai', 'ai' ), array_column( $vis['gallery'], 'source' ), 'how each image was made' );
+		same( 2048, $vis['gallery'][1]['width'], 'the AI image has its own size' );
+		check( false !== strpos( $post['post_content'], 'Wizualizacja 2 (wygenerowana przez AI – test-provider): uploads/multi3d-quotes/' . $q['id'] . '/render-2.png (2048×1152)' ), 'AI image labelled in the record' );
+		check( false === strpos( $post['post_content'], 'rendering z konfiguratora' ), 'no engine rendering' );
+		check( false === strpos( $post['post_content'], 'Wizualizacje: brak' ), 'images listed, not "none"' );
+		check( false !== strpos( $post['post_content'], 'timeofday: evening' ) && false === strpos( $post['post_content'], '<b>' ), 'AI options listed, sanitized' );
+		same( 'quote.pdf', $vis['pdf'], 'PDF reference' );
+		check( false !== strpos( $post['post_content'], 'SUMA (brutto): 1 234,50 zł' ), 'readable summary' );
+		check( false !== strpos( $post['post_content'], 'render-2.png' ), 'visualizations listed' );
+		check( false !== strpos( $post['post_content'], $link ), 'link listed' );
+
+		same( 200, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/inquiry", $A, array( 'delivery' => 'pdf' ) )->get_status(), 'second download: updated' );
+		same( 1, count( inquiries( $q['id'] ) ), 'still one record' );
+		same( 2, count( json_decode( get_post_meta( $id, '_multi3d_deliveries' ), true ) ), 'both downloads logged' );
+	}
+);
+
+test(
+	'download then e-mail of the same quotation updates one inquiry (delivery "both"); no e-mail is sent',
+	function () use ( $A ) {
+		global $wpdb;
+		$wpdb->query( 'DELETE FROM stub_mail' );
+		$q = quote_with_link( $A, $link );
+		call( 'POST', "/multi3d/v1/quotes/{$q['id']}/inquiry", $A, array( 'delivery' => 'pdf' ) );
+		same( 200, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/email", $A, array( 'email' => 'klient@example.pl' ) )->get_status(), 'registered' );
+		same( 0, count( mails() ), 'no e-mail sent' );
+		$posts = inquiries( $q['id'] );
+		same( 1, count( $posts ), 'no duplicate record' );
+		$id = (int) $posts[0]['ID'];
+		same( 'both', get_post_meta( $id, '_multi3d_delivery' ), 'delivery both' );
+		same( array( 'klient@example.pl' ), json_decode( get_post_meta( $id, '_multi3d_contact' ), true )['emails'], 'customer e-mail' );
+		$events = json_decode( get_post_meta( $id, '_multi3d_deliveries' ), true );
+		same( array( 'pdf:requested', 'email:concept' ), array_map( fn( $e ) => "{$e['method']}:{$e['status']}", $events ), 'deliveries logged in order' );
+		check( false !== strpos( $posts[0]['post_title'], 'klient@example.pl' ), 'customer in the title' );
+		check( false !== strpos( $posts[0]['post_content'], 'PDF (pobranie) i e-mail' ), 'delivery in the record' );
+		check( false !== strpos( $posts[0]['post_content'], 'wiadomość NIE została wysłana' ), 'the record says no message was sent' );
+	}
+);
+
+test(
+	'an e-mailed quotation alone is registered with delivery "email"',
+	function () use ( $A ) {
+		global $wpdb;
+		$wpdb->query( 'DELETE FROM stub_mail' );
+		$q = quote_with_link( $A, $link );
+		same( 200, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/email", $A, array( 'email' => 'inny@example.pl' ) )->get_status(), 'registered' );
+		same( 200, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/email", $A, array( 'email' => 'drugi@example.pl' ) )->get_status(), 'second address' );
+		$posts = inquiries( $q['id'] );
+		same( 1, count( $posts ), 'one record' );
+		$id = (int) $posts[0]['ID'];
+		same( 'email', get_post_meta( $id, '_multi3d_delivery' ), 'delivery email' );
+		same( array( 'inny@example.pl', 'drugi@example.pl' ), json_decode( get_post_meta( $id, '_multi3d_contact' ), true )['emails'], 'both addresses kept' );
+		same( 0, count( mails() ), 'no e-mail sent' );
+	}
+);
+
+test(
+	'no delivery when the inquiry cannot be registered',
+	function () use ( $A ) {
+		global $wpdb;
+		$wpdb->query( 'DELETE FROM stub_mail' );
+		$q = quote_with_link( $A, $link );
+		update_option( 'stub_insert_post_fail', 'multi3d_enquiry' );
+		$r = call( 'POST', "/multi3d/v1/quotes/{$q['id']}/inquiry", $A, array( 'delivery' => 'pdf' ) );
+		same( 500, $r->get_status(), 'PDF registration fails' );
+		same( 'inquiry_failed', $r->get_data()['code'], 'error code' );
+		same( 500, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/email", $A, array( 'email' => 'klient@example.pl' ) )->get_status(), 'e-mail registration fails' );
+		same( 0, count( mails() ), 'no e-mail sent' );
+		same( 409, call( 'GET', "/multi3d/v1/quotes/{$q['id']}/pdf", $A )->get_status(), 'stored PDF not handed out' );
+		$listed = array_column( call( 'GET', '/multi3d/v1/quotes', $A )->get_data()['quotes'], 'has_pdf', 'id' );
+		same( false, $listed[ $q['id'] ], 'not offered in the history' );
+		update_option( 'stub_insert_post_fail', false );
+		same( 0, count( inquiries( $q['id'] ) ), 'no partial record' );
+
+		// An update that fails (download first, then e-mail) also stops the e-mail.
+		same( 201, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/inquiry", $A, array( 'delivery' => 'pdf' ) )->get_status(), 'registered' );
+		update_option( 'stub_update_post_fail', true );
+		same( 500, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/email", $A, array( 'email' => 'klient@example.pl' ) )->get_status(), 'update fails' );
+		update_option( 'stub_update_post_fail', false );
+		same( 0, count( mails() ), 'still no e-mail' );
+
+		// A lock held by a concurrent registration that never clears: refused, not duplicated.
+		$wpdb->insert( 'wp_options', array( 'option_name' => 'multi3d_lock_quote_' . $q['id'], 'option_value' => (string) ( time() + 60 ) ) );
+		$start = microtime( true );
+		same( 500, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/inquiry", $A, array( 'delivery' => 'pdf' ) )->get_status(), 'locked: refused' );
+		check( microtime( true ) - $start < 10, 'waits only briefly' );
+		$wpdb->delete( 'wp_options', array( 'option_name' => 'multi3d_lock_quote_' . $q['id'] ) );
+		// A stale lock (crashed request) is taken over.
+		$wpdb->insert( 'wp_options', array( 'option_name' => 'multi3d_lock_quote_' . $q['id'], 'option_value' => (string) ( time() - 5 ) ) );
+		same( 200, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/inquiry", $A, array( 'delivery' => 'pdf' ) )->get_status(), 'stale lock taken over' );
+		same( 1, count( inquiries( $q['id'] ) ), 'one record' );
+	}
+);
+
+test(
+	'an inquiry of a quotation without visualizations says so',
+	function () use ( $A ) {
+		$q = full_quote_without_images( $A );
+		same( 201, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/inquiry", $A, array( 'delivery' => 'pdf' ) )->get_status(), 'registered' );
+		$post = inquiries( $q['id'] )[0];
+		check( false !== strpos( $post['post_content'], 'Wizualizacje: brak (oferta bez wizualizacji)' ), 'no visualizations stated' );
+		$vis = json_decode( get_post_meta( (int) $post['ID'], '_multi3d_visualizations' ), true );
+		same( array(), $vis['gallery'], 'no gallery references' );
+	}
+);
+
+test(
+	'a configuration link that is not the quotation\'s own is not stored',
+	function () use ( $A ) {
+		$q = reserve( $A, null, token() )->get_data();
+		call(
+			'PUT',
+			"/multi3d/v1/quotes/{$q['id']}",
+			$A,
+			array(
+				'number'             => $q['number'],
+				'quote'              => json_encode( array( 'format' => 'multi3d-quote', 'number' => $q['number'], 'total' => 1 ) ),
+				'renderings'         => json_encode( array() ),
+				'arrangement_sha256' => str_repeat( 'a', 64 ),
+				'configuration_url'  => 'https://evil.test/c/' . token(),
+			)
+		);
+		$row = rows( 'quotes', "id = '{$q['id']}'" )[0];
+		same( 'stored', $row['status'], 'stored' );
+		same( '', get_post_meta( (int) $row['post_id'], '_multi3d_configuration_url' ), 'foreign link dropped' );
 	}
 );
 
@@ -359,7 +677,7 @@ test(
 );
 
 test(
-	'e-mails an existing link of its creator only, without creating a snapshot or storing the address',
+	'"send link by e-mail" (concept) is checked for its creator only, sends nothing, stores no address or snapshot',
 	function () use ( $A, $B ) {
 		global $wpdb;
 		$wpdb->query( 'DELETE FROM stub_mail' );
@@ -370,12 +688,12 @@ test(
 		$body  = array( 'token_hash' => hash( 'sha256', $token ), 'link' => $link, 'email' => 'odbiorca@example.pl', 'locale' => 'pl' );
 		same( 404, call( 'POST', '/multi3d/v1/shares/email', $B, $body )->get_status(), 'another session cannot send it' );
 		same( 422, call( 'POST', '/multi3d/v1/shares/email', $A, array_merge( $body, array( 'link' => 'https://evil.example/c/' . token() ) ) )->get_status(), 'the link must be this snapshot' );
-		same( 200, call( 'POST', '/multi3d/v1/shares/email', $A, $body )->get_status(), 'sent' );
+		$r = call( 'POST', '/multi3d/v1/shares/email', $A, $body );
+		same( 200, $r->get_status(), 'accepted' );
+		same( array( 'sent' => false, 'concept' => true ), $r->get_data(), 'answer says nothing was sent' );
 		same( 200, call( 'POST', '/multi3d/v1/shares/email', $A, $body )->get_status(), 'retry' );
 		same( $count, count( rows( 'shared_configs' ) ), 'no new snapshot per e-mail' );
-		$mail = mails()[0];
-		check( false !== strpos( $mail['body'], $link ), 'link in the message' );
-		check( false !== strpos( $mail['body'], '60 dni' ), '60-day availability in the message' );
+		same( 0, count( mails() ), 'no e-mail sent' );
 		check( false === strpos( json_encode( rows( 'shared_configs' ) ), 'odbiorca@' ), 'the address is not stored' );
 	}
 );
@@ -510,7 +828,7 @@ test(
 );
 
 test(
-	'sales enquiries are stored, e-mailed once per idempotency key and only for the owning session',
+	'sales enquiries are stored once per idempotency key, only for the owning session, and never e-mailed',
 	function () use ( $A ) {
 		global $wpdb;
 		update_option( 'admin_email', 'shop-admin@example.com' );
@@ -526,14 +844,14 @@ test(
 		$first  = call( 'POST', '/multi3d/v1/enquiries', $A, $body );
 		same( 201, $first->get_status(), 'enquiry accepted' );
 		check( (bool) preg_match( '/^ZP-\d{8}-[A-Z0-9-]{6}$/', $first->get_data()['number'] ), 'enquiry number' );
-		$mail = $wpdb->get_results( 'SELECT recipient, subject, body FROM stub_mail ORDER BY id' );
-		same( $before + 1, count( $mail ), 'one e-mail' );
-		$last = end( $mail );
-		same( get_option( 'admin_email' ), $last['recipient'], 'without MULTI3D_SALES_EMAIL the site administrator receives it' );
-		check( false !== strpos( $last['body'], 'Oferta: —' ), 'no quotation reference without an owned quotation' );
+		same( $before, count( $wpdb->get_results( 'SELECT id FROM stub_mail' ) ), 'no e-mail sent' );
+		$posts = $wpdb->get_results( "SELECT ID, post_content FROM wp_posts WHERE post_type = 'multi3d_enquiry' AND post_title LIKE '" . $first->get_data()['number'] . "%'" );
+		same( 1, count( $posts ), 'stored as a record' );
+		check( false !== strpos( $posts[0]['post_content'], 'Oferta: —' ), 'no quotation reference without an owned quotation' );
 		$again = call( 'POST', '/multi3d/v1/enquiries', $A, $body );
 		same( array( 200, true ), array( $again->get_status(), $again->get_data()['duplicate'] ), 'retry returns the first enquiry' );
-		same( $before + 1, count( $wpdb->get_results( 'SELECT id FROM stub_mail' ) ), 'no second e-mail' );
+		same( 1, count( $wpdb->get_results( "SELECT ID FROM wp_posts WHERE post_type = 'multi3d_enquiry' AND post_title LIKE '" . $first->get_data()['number'] . "%'" ) ), 'no second record' );
+		same( $before, count( $wpdb->get_results( 'SELECT id FROM stub_mail' ) ), 'still no e-mail' );
 		same( 401, call( 'POST', '/multi3d/v1/enquiries', '', $body )->get_status(), 'a session is required' );
 		$bad          = $body;
 		$bad['idempotency_key']     = multi3d_uuid4();
@@ -583,6 +901,209 @@ test(
 		check( file_exists( multi3d_quote_dir( $ordered['id'] ) . '/quote.pdf' ), 'its PDF kept' );
 		check( ! is_dir( $orphan ), 'orphaned directory removed' );
 		same( '', get_post_type( $legacy ) ?? '', 'expired legacy quotation removed' );
+	}
+);
+
+// ---------------------------------------------------------------- AI generation ledger (no limits)
+
+function ai_payload( array $override = array() ) {
+	return array_merge(
+		array(
+			'dedup_key'          => hash( 'sha256', token() ),
+			'model'              => 'gpt-image-2.6-sunburst',
+			'preset'             => 'economy',
+			'quality'            => 'low',
+			'size'               => '1280x720',
+			'prompt_version'     => 'p1-0123456789abcdef',
+			'context_hash'       => str_repeat( 'c', 64 ),
+			'source_hash'        => str_repeat( 'b', 64 ),
+			'arrangement_sha256' => str_repeat( 'a', 64 ),
+			'reservation_micro'  => 104670,
+			'estimate_micro'     => 37795,
+			'rate_version'       => 'openai-gpt-image-2.6-sunburst-2026-11-30',
+		),
+		$override
+	);
+}
+
+function ai_reserve( $session, array $override = array(), $ip = '198.51.100.10' ) {
+	return call( 'POST', '/multi3d/v1/ai/reserve', $session, ai_payload( $override ), array( 'ip' => $ip ) );
+}
+
+function ai_settle( $session, $id, array $body ) {
+	return call( 'POST', "/multi3d/v1/ai/{$id}/settle", $session, $body );
+}
+
+function ai_row( $id ) {
+	return rows( 'ai_ledger', "id = '{$id}'" )[0] ?? null;
+}
+
+/** Fixture: a completed generation of `$session` for `$arrangement` whose result is `$png` (receipt id). */
+function ai_completed_receipt( $session, $arrangement, $png ) {
+	global $wpdb;
+	$id = multi3d_uuid4();
+	$wpdb->insert(
+		'wp_multi3d_ai_ledger',
+		array(
+			'id'                 => $id,
+			'owner_hash'         => hash( 'sha256', $session ),
+			'ip_hash'            => str_repeat( '0', 64 ),
+			'dedup_key'          => hash( 'sha256', token() ),
+			'status'             => 'completed',
+			'model'              => 'gpt-image-2.6-sunburst',
+			'preset'             => 'economy',
+			'quality'            => 'low',
+			'size'               => '1280x720',
+			'prompt_version'     => 'p1-0123456789abcdef',
+			'context_hash'       => str_repeat( 'c', 64 ),
+			'source_hash'        => str_repeat( 'b', 64 ),
+			'arrangement_sha256' => $arrangement,
+			'rate_version'       => 'test',
+			'reserved_micro'     => 104670,
+			'estimate_micro'     => 37795,
+			'cost_micro'         => 31000,
+			'result_hash'        => hash( 'sha256', $png ),
+			'created_at'         => multi3d_now_utc(),
+		)
+	);
+	return $id;
+}
+
+test(
+	'no spending or rate limits: many generations, sessions and addresses are all accepted',
+	function () {
+		$s = token();
+		for ( $i = 0; $i < 6; $i++ ) {
+			$r = ai_reserve( $s, array( 'reservation_micro' => 900000 ) );
+			same( 201, $r->get_status(), "generation {$i} of one session accepted" );
+			ai_settle( $s, $r->get_data()['id'], array( 'status' => 'completed', 'cost_micro' => 30000, 'result_hash' => hash( 'sha256', (string) $i ) ) );
+		}
+		same( false, array_key_exists( 'allowance', ai_reserve( token() )->get_data() ), 'no allowance is reported' );
+		same( 401, call( 'POST', '/multi3d/v1/ai/reserve', '', ai_payload() )->get_status(), 'a guest session is still required' );
+		same( 400, ai_reserve( token(), array( 'reservation_micro' => 0.5 ) )->get_status(), 'integer money only' );
+	}
+);
+
+test(
+	'the exact request is stored with its ledger entry, only when it matches the recorded hashes',
+	function () {
+		$s       = token();
+		$scene   = '{"schema":"multi3d-scene","version":1}';
+		$context = '{"prompt":"=== 1. IMMUTABLE","api":{"model":"gpt-image-2.6-sunburst"}}';
+		$id      = ai_reserve( $s, array( 'source_hash' => hash( 'sha256', $scene ), 'context_hash' => hash( 'sha256', $context ) ) )->get_data()['id'];
+		$route   = "/multi3d/v1/ai/{$id}/request";
+		same( 404, call( 'GET', $route, $s )->get_status(), 'nothing stored yet' );
+		same( 422, call( 'POST', $route, $s, array( 'scene' => $scene . ' ', 'context' => $context ) )->get_status(), 'a different scene is refused' );
+		same( 422, call( 'POST', $route, $s, array( 'scene' => $scene, 'context' => $context . ' ' ) )->get_status(), 'a different prompt is refused' );
+		same( 400, call( 'POST', $route, $s, array( 'scene' => str_repeat( 'x', 262145 ), 'context' => $context ) )->get_status(), 'size bounded' );
+		same( 404, call( 'POST', $route, token(), array( 'scene' => $scene, 'context' => $context ) )->get_status(), 'another session cannot store it' );
+		same( 201, call( 'POST', $route, $s, array( 'scene' => $scene, 'context' => $context ) )->get_status(), 'stored' );
+		$doc = call( 'GET', $route, $s )->get_data();
+		same( '=== 1. IMMUTABLE', $doc['prompt'], 'prompt readable' );
+		same( array( 'model' => 'gpt-image-2.6-sunburst' ), $doc['api'], 'API parameters readable' );
+		same( 'multi3d-scene', $doc['scene']['schema'], 'scene readable' );
+		same( hash( 'sha256', $scene ), $doc['scene_sha256'], 'scene hash of the ledger entry' );
+		same( 404, call( 'GET', $route, token() )->get_status(), 'another session cannot read it' );
+	}
+);
+
+test(
+	'duplicate clicks attach to the request in flight; an identical completed request reuses its result',
+	function () {
+		$s     = token();
+		$first = ai_reserve( $s, array( 'dedup_key' => str_repeat( '1', 64 ) ) );
+		same( 201, $first->get_status(), 'reserved' );
+		$id  = $first->get_data()['id'];
+		$dup = ai_reserve( $s, array( 'dedup_key' => str_repeat( '1', 64 ) ) );
+		same( 409, $dup->get_status(), 'a duplicate click attaches to the request in flight' );
+		same( $id, $dup->get_data()['id'], 'same reservation reported' );
+		same( 201, ai_reserve( $s, array( 'dedup_key' => str_repeat( '2', 64 ) ) )->get_status(), 'a different request of the same session runs' );
+
+		$png = "\x89PNG\r\n\x1a\n" . 'enhanced';
+		same( 200, ai_settle( $s, $id, array( 'status' => 'completed', 'cost_micro' => 31234, 'cost_basis' => 'detailed', 'usage' => array( 'totalTokens' => 3100 ), 'request_id' => 'req_123', 'duration_ms' => 21000, 'width' => 1280, 'height' => 720, 'result_hash' => hash( 'sha256', $png ) ) )->get_status(), 'settled' );
+		same( 409, ai_settle( $s, $id, array( 'status' => 'released' ) )->get_status(), 'settled once' );
+		same( 422, call( 'POST', "/multi3d/v1/ai/{$id}/result", $s, $png . 'x' )->get_status(), 'a result must be exactly the settled image' );
+		same( 201, call( 'POST', "/multi3d/v1/ai/{$id}/result", $s, $png )->get_status(), 'result stored' );
+		same( 404, call( 'POST', "/multi3d/v1/ai/{$id}/result", token(), $png )->get_status(), 'another session cannot touch it' );
+
+		$again = ai_reserve( $s, array( 'dedup_key' => str_repeat( '1', 64 ) ) );
+		same( 'completed', $again->get_data()['result'], 'an identical request reuses the completed result' );
+		same( hash( 'sha256', $png ), $again->get_data()['receipt']['result_hash'], 'receipt of the stored image' );
+		same( 2, count( rows( 'ai_ledger', "owner_hash = '" . hash( 'sha256', $s ) . "'" ) ), 'no row for the reuse' );
+
+		$usage = call( 'GET', '/multi3d/v1/ai/usage', $s )->get_data();
+		same( 2, $usage['attempts'], 'attempts' );
+		same( 1, $usage['successful'], 'successful' );
+		same( 3100, $usage['reported_tokens'], 'reported tokens' );
+		same( 31234, $usage['calculated_cost_micro'], 'calculated cost (µUSD)' );
+		same( false, array_key_exists( 'allowance', $usage ), 'no allowance' );
+	}
+);
+
+test(
+	'unknown outcomes are recorded as unknown (never as zero cost); stale reservations become unresolved',
+	function () {
+		global $wpdb;
+		$s  = token();
+		$id = ai_reserve( $s, array( 'dedup_key' => str_repeat( '6', 64 ) ) )->get_data()['id'];
+		same( 200, ai_settle( $s, $id, array( 'status' => 'unresolved', 'error' => 'provider_timeout' ) )->get_status(), 'timeout recorded as unresolved' );
+		same( 201, ai_reserve( $s, array( 'dedup_key' => str_repeat( '6', 64 ) ) )->get_status(), 'the customer may try again manually' );
+		$usage = call( 'GET', '/multi3d/v1/ai/usage', $s )->get_data();
+		same( 1, $usage['unknown_usage'], 'unknown usage reported as unknown' );
+		same( 0, $usage['calculated_cost_micro'], 'not counted as a zero-cost success' );
+		check( multi3d_ai_resolve( $id, 'released' ), 'an administrator can resolve it' );
+		same( 'released', ai_row( $id )['status'], 'released' );
+		$stale = ai_reserve( token() )->get_data()['id'];
+		$wpdb->update( 'wp_multi3d_ai_ledger', array( 'created_at' => gmdate( 'Y-m-d H:i:s', time() - 3600 ) ), array( 'id' => $stale ) );
+		ai_reserve( token() ); // sweeps
+		same( 'unresolved', ai_row( $stale )['status'], 'a reservation never settled becomes unresolved' );
+	}
+);
+
+test(
+	'the ledger refuses (fails closed) while its lock cannot be taken',
+	function () {
+		global $wpdb;
+		$wpdb->insert( 'wp_options', array( 'option_name' => 'multi3d_lock_ai_budget', 'option_value' => (string) ( time() + 60 ) ) );
+		$r = ai_reserve( token() );
+		same( 503, $r->get_status(), 'refused' );
+		same( 'budget_unavailable', $r->get_data()['code'], 'reported as unavailable' );
+		$wpdb->delete( 'wp_options', array( 'option_name' => 'multi3d_lock_ai_budget' ) );
+	}
+);
+
+test(
+	'a quotation accepts an AI image only with its verified receipt and exactly its image',
+	function () {
+		$s     = token();
+		$png   = "\x89PNG\r\n\x1a\n" . 'accepted-ai';
+		$sha   = str_repeat( 'e', 64 );
+		$id    = ai_completed_receipt( $s, $sha, $png );
+		$q     = reserve( $s, $sha )->get_data();
+		$store = function ( array $ai ) use ( $s, $q, $sha ) {
+			return call(
+				'PUT',
+				"/multi3d/v1/quotes/{$q['id']}",
+				$s,
+				array(
+					'number'             => $q['number'],
+					'quote'              => json_encode( array( 'format' => 'multi3d-quote', 'number' => $q['number'], 'total' => 100 ) ),
+					'renderings'         => json_encode( array( $ai ) ),
+					'arrangement_sha256' => $sha,
+				)
+			);
+		};
+		$ai = array( 'view' => 'front', 'source' => 'ai', 'review' => 'accepted', 'enhancement' => array( 'receiptId' => $id, 'imageHash' => hash( 'sha256', $png ) ) );
+		same( 422, $store( array_merge( $ai, array( 'review' => 'pending' ) ) )->get_status(), 'a pending AI image is refused' );
+		same( 422, $store( array_merge( $ai, array( 'review' => null ) ) )->get_status(), 'an unreviewed AI image is refused' );
+		same( 422, $store( array_merge( $ai, array( 'enhancement' => array( 'receiptId' => $id, 'imageHash' => str_repeat( 'f', 64 ) ) ) ) )->get_status(), 'another image than the receipt\'s is refused' );
+		$foreign = ai_completed_receipt( token(), $sha, $png );
+		same( 422, $store( array_merge( $ai, array( 'enhancement' => array( 'receiptId' => $foreign, 'imageHash' => hash( 'sha256', $png ) ) ) ) )->get_status(), 'another session\'s receipt is refused' );
+		$other = ai_completed_receipt( $s, str_repeat( 'd', 64 ), $png );
+		same( 422, $store( array_merge( $ai, array( 'enhancement' => array( 'receiptId' => $other, 'imageHash' => hash( 'sha256', $png ) ) ) ) )->get_status(), 'a receipt of another configuration is refused' );
+		same( 201, $store( $ai )->get_status(), 'accepted AI image with its receipt stored' );
+		same( 422, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/renderings/1", $s, $png . 'tampered' )->get_status(), 'the uploaded file must be the receipt\'s image' );
+		same( 201, call( 'POST', "/multi3d/v1/quotes/{$q['id']}/renderings/1", $s, $png )->get_status(), 'exact image stored' );
 	}
 );
 

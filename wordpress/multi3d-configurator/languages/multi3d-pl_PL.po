@@ -40,6 +40,9 @@ msgstr "Niewystarczająca ilość: %1$s – potrzeba %2$d (łącznie z koszykiem
 msgid "Product %s does not exist in the shop."
 msgstr "Produktu %s nie ma w sklepie."
 
+msgid "Technical enquiry monitoring"
+msgstr "Monitoring techniczny zapytań"
+
 msgid "The configuration could not be read."
 msgstr "Nie udało się odczytać konfiguracji."
 

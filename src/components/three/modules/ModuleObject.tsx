@@ -13,6 +13,7 @@ import { technicalOverlays } from "../debug";
 import { photoTag } from "../photo/tags";
 import { mmToM } from "../units";
 import { getModuleRenderer } from "./moduleRenderers";
+import { isFrontmostHit } from "./sceneSelection";
 
 /** A right-drag pans the camera; only a right click (no pointer movement) opens the furniture menu. */
 export function opensContextMenu(pointerTravelPx: number): boolean {
@@ -164,6 +165,8 @@ function useDrag(instance: ModuleInstance) {
 
   return (event: ThreeEvent<PointerEvent>) => {
     if (event.button !== 0) return;
+    // Something in front of this module was pressed: no drag (the press belongs to that object).
+    if (!isFrontmostHit(event.intersections, id)) return;
     event.stopPropagation();
     const point = event.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), 0), new Vector3());
     if (!point) return;

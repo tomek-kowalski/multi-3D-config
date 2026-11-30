@@ -6,12 +6,13 @@
  * - /?rest_route=/multi3d/v1/…        the plugin's REST API (signed BFF calls)
  * - /wp-json/wc/store/v1/products     WooCommerce Store API stand-in (public prices, CORS)
  * - POST /?multi3d-cart=1             the plugin's cart hand-off (customer's own shop session cookie)
- * - /?harness=…                       test inspection: cart, checkout, mail, shares, purge, stock
+ * - /?harness=…                       test inspection: cart, checkout, mail, shares, quotes, inquiries, purge, stock
  *
  * TEST CODE ONLY — never deployed. Bind it to 127.0.0.1.
  */
 
 require __DIR__ . '/wp-stub.php';
+
 stub_boot_plugin();
 
 function harness_json( $data, $status = 200 ) {
@@ -84,6 +85,7 @@ switch ( $_GET['harness'] ?? '' ) {
 		break;
 	case 'checkout':
 		WC()->initialize_session();
+		wc_load_cart(); // WooCommerce has the customer's cart loaded at checkout.
 		$order = new Stub_Order();
 		do_action( 'woocommerce_checkout_create_order', $order );
 		$wpdb->insert( 'stub_orders', array( 'meta' => json_encode( $order->meta ), 'lines' => json_encode( WC()->session->get( 'cart' ) ) ) );
@@ -97,6 +99,18 @@ switch ( $_GET['harness'] ?? '' ) {
 		break;
 	case 'quotes':
 		harness_json( $wpdb->get_results( 'SELECT id, number, owner_hash, status, has_pdf, created_at, expires_at FROM wp_multi3d_quotes ORDER BY created_at' ) );
+		break;
+	case 'ai-ledger':
+		harness_json( $wpdb->get_results( 'SELECT id, owner_hash, status, model, preset, quality, size, prompt_version, reserved_micro, cost_micro, cost_basis, result_hash, error FROM wp_multi3d_ai_ledger ORDER BY created_at' ) );
+		break;
+	case 'inquiries':
+		// "Zapytania z konfiguratora" records with the metadata the quotation workflow writes.
+		$meta = fn( $key ) => "(SELECT meta_value FROM wp_postmeta m WHERE m.post_id = p.ID AND m.meta_key = '{$key}' LIMIT 1)";
+		harness_json(
+			$wpdb->get_results(
+				"SELECT p.ID AS id, p.post_title AS title, p.post_content AS content, p.post_status AS status, {$meta( '_multi3d_quote_inquiry' )} AS quote_id, {$meta( '_multi3d_delivery' )} AS delivery, {$meta( '_multi3d_visualizations' )} AS visualizations FROM wp_posts p WHERE p.post_type = 'multi3d_enquiry' ORDER BY p.ID"
+			)
+		);
 		break;
 	case 'expire-share':
 		$wpdb->update( 'wp_multi3d_shared_configs', array( 'expires_at' => '2020-01-01 00:00:00' ), array( 'token_hash' => (string) $_GET['hash'] ) );

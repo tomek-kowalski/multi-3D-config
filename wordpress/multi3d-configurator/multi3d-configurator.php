@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Multi 3D Configurator – WooCommerce bridge
- * Description: Adds furniture configured in the multi-furniture 3D configurator to the customer's own WooCommerce cart (signed, validated, all-or-nothing), keeps the configuration with cart lines and orders, and delivers sales enquiries for arrangements that cannot be bought now.
+ * Description: Adds furniture configured in the multi-furniture 3D configurator to the customer's own WooCommerce cart (signed, validated, all-or-nothing), keeps the configuration with cart lines and orders, and records sales enquiries for arrangements that cannot be bought now. It currently sends no e-mail (e-mail delivery is a concept for now).
  * Version: 0.3.0
  * Requires Plugins: woocommerce
  * Text Domain: multi3d
@@ -30,7 +30,6 @@
  *
  * wp-config.php:
  *     define( 'MULTI3D_BFF_SECRET', '<at least 32 random characters, the same as the configurator server>' );
- *     define( 'MULTI3D_SALES_EMAIL', 'sales@example.com' ); // recipient of sales enquiries (includes/enquiries.php)
  * Optional: MULTI3D_ALLOWED_ORIGIN for cross-origin Store API reads from the configurator's origin.
  */
 
@@ -52,6 +51,7 @@ require_once __DIR__ . '/includes/bff.php';
 require_once __DIR__ . '/includes/shares.php';
 require_once __DIR__ . '/includes/quotes.php';
 require_once __DIR__ . '/includes/enquiries.php';
+require_once __DIR__ . '/includes/ai-budget.php';
 register_activation_hook( __FILE__, 'multi3d_install_schema' );
 register_activation_hook( __FILE__, 'multi3d_schedule_quote_purge' );
 register_deactivation_hook( __FILE__, 'multi3d_unschedule_quote_purge' );
@@ -302,6 +302,16 @@ function multi3d_customer_session_id() {
 }
 
 function multi3d_fail( array $messages ) {
+	// The messages live in the customer's shop session: start it if the hand-off was refused before that,
+	// so the cart page explains what happened instead of showing an unexplained empty cart.
+	if ( function_exists( 'WC' ) && WC() ) {
+		if ( null === WC()->session ) {
+			WC()->initialize_session();
+		}
+		if ( WC()->session && ! WC()->session->has_session() ) {
+			WC()->session->set_customer_session_cookie( true );
+		}
+	}
 	if ( function_exists( 'wc_add_notice' ) ) {
 		foreach ( $messages as $message ) {
 			wc_add_notice( $message, 'error' );

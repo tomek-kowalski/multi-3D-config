@@ -62,6 +62,11 @@ export default defineConfig({
         MULTI3D_WP_URL: PHP_URL,
         MULTI3D_BFF_SECRET: E2E_SECRET,
         MULTI3D_PUBLIC_URL: APP_URL,
+        // AI enhancement through the free local mock provider only; the paid provider is never enabled here.
+        VISUALIZATION_AI_PROVIDER: "mock-local",
+        VISUALIZATION_AI_MOCK: "1",
+        VISUALIZATION_AI_PAID_ENABLED: "false",
+        OPENAI_API_KEY: "",
       },
     },
   ],

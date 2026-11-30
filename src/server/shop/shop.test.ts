@@ -8,7 +8,8 @@ import { buildCartForm, CART_SIGNATURE_VERSION, requiredConfirmations } from "./
 import { toCatalogEntry } from "./catalog";
 import { graphqlEndpoint, normalizeBaseUrl, readShopConfig } from "./config";
 import { resolveSkus } from "./skus";
-import { enquiryText, parseContact } from "./enquiry";
+import { buildQuote } from "@/domain/commerce/quote";
+import { enquiryText, parseContact, quoteInquiryText } from "./enquiry";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -168,6 +169,27 @@ describe("sales enquiry text", () => {
     expect(text).toContain("Wykończenie korpusu: Dąb naturalny");
     expect(text).toMatch(/NIEWYSTARCZAJĄCY STAN: potrzeba łącznie \d+, dostępne 1/);
     expect(text).toContain("Oferta: {{quote}}");
+  });
+
+  it("summarises a quotation for its inquiry record: options, products, quantities, prices, total", () => {
+    const r = addModule({ room: DEFAULT_ROOM, modules: [] }, "cabinet");
+    if (!r.ok) throw new Error();
+    const order = buildOrder(r.value.arrangement);
+    if (!order.ok) throw new Error();
+    const bySku = new Map(order.value.modules[0].items.map((i) => [i.sku, { amount: 12.5, currency: "PLN", name: `Produkt ${i.sku}` }]));
+    const quote = buildQuote(r.value.arrangement, { bySku }, { number: "OF-20261130-ABCDEF", createdAt: new Date("2026-11-30T10:00:00Z") });
+    if (!quote.ok) throw new Error();
+    const text = quoteInquiryText(quote.value);
+    const first = quote.value.modules[0].lines[0];
+    expect(text).toContain("Oferta OF-20261130-ABCDEF");
+    expect(text).toContain("(moduł module-1)");
+    expect(text).toContain("Wykończenie korpusu: Dąb naturalny");
+    expect(text).toContain(`   - ${first.quantity} × ${first.reference} (Produkt ${first.reference})`);
+    expect(text).toMatch(/SUMA \(brutto\): [\d\s]+,\d{2}\s?zł/);
+    // Unpriced quotations say so instead of showing a total.
+    const unpriced = buildQuote(r.value.arrangement, { bySku: new Map() }, { number: "OF-20261130-ABCDEF", createdAt: new Date() });
+    if (!unpriced.ok) throw new Error();
+    expect(quoteInquiryText(unpriced.value)).toContain("SUMA (brutto): niepełna");
   });
 
   it("does not use client-only modules on the server", () => {

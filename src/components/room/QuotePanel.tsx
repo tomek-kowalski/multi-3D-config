@@ -1,36 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { PhotoProgress } from "@/components/three/photo/photoEngine";
-import { getPhotoRenderer } from "@/components/three/photo/photoService";
-import { quoteCapture } from "@/components/three/photo/quoteCapture";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Issue } from "@/domain/shared/issues";
 import { isMessageKey, useLocaleStore, useT } from "@/i18n";
 import { loadPdfFonts } from "@/services/quotePdf";
 import { arrangementKey } from "@/domain/sharing/snapshot";
 import { browserBff } from "@/services/bff";
 import {
-  downloadPdf,
+  downloadQuotation,
   emailQuotation,
   isValidEmail,
   listQuotations,
   prepareQuotation,
   quotationPdfUrl,
-  saveQuotation,
+  staleImages,
   type PreparedQuotation,
   type QuotationDeps,
-  type RenderingCount,
   type StoredQuotation,
 } from "@/services/quotation";
 import { priceLookupFromEvaluation } from "@/services/shop";
 import { usePricingStore } from "@/store/usePricingStore";
 import { useArrangementStore } from "@/store/useArrangementStore";
-import { buttonClass, IssueList, primaryButtonClass, Segmented } from "@/components/ui/fields";
+import { quotableImages, useQuoteGalleryStore } from "@/store/useQuoteGalleryStore";
+import { buttonClass, IssueList, primaryButtonClass } from "@/components/ui/fields";
+import { QuoteGallery } from "./QuoteGallery";
 
-type Status =
-  | { kind: "idle" }
-  | { kind: "busy"; message: string; progress?: PhotoProgress; cancel?: () => void }
-  | { kind: "done"; message: string } | { kind: "error"; issues: readonly Issue[] };
+type Status = { kind: "idle" } | { kind: "busy"; message: string } | { kind: "done"; message: string } | { kind: "error"; issues: readonly Issue[] };
 
 /** Builds the pipeline dependencies from the live app (store, shop, 3D view, fonts). */
 export function useQuotationDeps(): () => QuotationDeps {
@@ -48,10 +43,6 @@ export function useQuotationDeps(): () => QuotationDeps {
         if (usePricingStore.getState().status === "no-shop") return { bySku: new Map() };
         throw new Error("prices unavailable");
       },
-      capture: (() => {
-        const renderer = getPhotoRenderer();
-        return renderer ? quoteCapture(renderer) : null;
-      })(),
       loadFonts: loadPdfFonts,
       t: (key, params) => (isMessageKey(key) ? t(key, params) : key),
       locale: bcp47,
@@ -108,14 +99,78 @@ function QuoteHistory({ refresh }: { refresh: number }) {
 }
 
 /**
- * "Drukuj ofertę": a quotation of the complete arrangement as PDF — saved on the computer or sent by
- * e-mail through the shop. Both use the same prepared quotation (same renderings, same PDF).
+ * "Oferta bez wizualizacji": asked before a quotation without any accepted AI photograph is saved or
+ * sent. Continuing runs the original action without images; going back closes it and shows the gallery.
+ * Nothing is generated from here.
+ */
+function NoImagesConfirm({ onContinue, onBack }: { onContinue: () => void; onBack: () => void }) {
+  const t = useT();
+  const titleId = useId();
+  const bodyId = useId();
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => back.current?.focus(), []);
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4"
+      onClick={onBack}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onBack();
+        }
+      }}
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={bodyId}
+        className="w-full max-w-sm space-y-4 rounded-2xl bg-white p-5 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+        data-no-images-confirm
+      >
+        <h3 id={titleId} className="text-base font-semibold text-stone-900">
+          {t("quote.noImages.title")}
+        </h3>
+        <p id={bodyId} className="text-sm text-stone-700">
+          {t("quote.noImages.body")}
+        </p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className={buttonClass} onClick={onContinue}>
+            {t("quote.noImages.continue")}
+          </button>
+          <button ref={back} type="button" className={primaryButtonClass} onClick={onBack}>
+            {t("quote.noImages.back")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Brings the visualization section into view and focuses its generate button (or the section). */
+function showVisualizations() {
+  const section = document.querySelector<HTMLElement>("[data-quote-gallery]");
+  section?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  const target = document.querySelector<HTMLButtonElement>("[data-generate-ai]:not(:disabled)") ?? section;
+  target?.focus({ preventScroll: true });
+}
+
+/**
+ * "Oferta": a quotation of the complete arrangement as PDF — saved on the computer or sent by e-mail
+ * through the shop. Its visualizations are the accepted AI photographs of the gallery, in gallery order;
+ * they are optional (a confirmation is asked without any). Both deliveries use the same prepared quotation
+ * (same images, same PDF); nothing is generated or rendered for it.
  */
 export function QuotePanel() {
   const t = useT();
   const deps = useQuotationDeps();
   const moduleCount = useArrangementStore((s) => s.arrangement.modules.length);
-  const [count, setCount] = useState<RenderingCount>(1);
+  const arrangement = useArrangementStore((s) => s.arrangement);
+  // Only the images chosen for the quotation (AI images only once accepted), in gallery order.
+  const gallery = useQuoteGalleryStore((s) => s.images);
+  const images = useMemo(() => quotableImages(gallery), [gallery]);
+  const generating = useQuoteGalleryStore((s) => s.job !== null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [emailOpen, setEmailOpen] = useState(false);
   const [email, setEmail] = useState("");
@@ -123,23 +178,21 @@ export function QuotePanel() {
   const emailId = useId();
   const shop = browserBff;
   const [stored, setStored] = useState(0);
+  // The action waiting for "Zapisz bez wizualizacji" (null: no confirmation open).
+  const [confirm, setConfirm] = useState<null | (() => void)>(null);
   const busy = status.kind === "busy";
-
-  const controller = useRef<AbortController | null>(null);
+  const stale = staleImages(images, arrangement).length;
+  // Images are optional; those included must all be of exactly the current arrangement.
+  const ready = moduleCount > 0 && stale === 0 && !generating;
+  /** Runs the action, after the confirmation when the quotation has no accepted AI photograph. */
+  const withImagesCheck = (action: () => void) => {
+    if (quotableImages(useQuoteGalleryStore.getState().images).length > 0) action();
+    else setConfirm(() => action);
+  };
 
   const prepare = async (): Promise<PreparedQuotation | null> => {
-    const abort = new AbortController();
-    controller.current = abort;
-    const cancel = () => abort.abort();
-    setStatus({ kind: "busy", message: t("quote.preparing", { count }), cancel });
-    const result = await prepareQuotation(count, {
-      ...deps(),
-      captureOptions: {
-        signal: abort.signal,
-        onProgress: (progress) => setStatus({ kind: "busy", message: t("quote.rendering", { n: progress.view + 1, count: progress.views }), progress, cancel }),
-      },
-    });
-    controller.current = null;
+    setStatus({ kind: "busy", message: t("quote.preparing", { count: images.length }) });
+    const result = await prepareQuotation(quotableImages(useQuoteGalleryStore.getState().images), deps());
     if (!result.ok) {
       setStatus({ kind: "error", issues: result.issues });
       return null;
@@ -150,25 +203,19 @@ export function QuotePanel() {
   const download = async () => {
     const prepared = await prepare();
     if (!prepared) return;
-    downloadPdf(prepared);
-    // Storing the quotation (60-day retention) must not block the download.
-    const result = await saveQuotation(prepared, shop);
-    if (result.ok) {
-      markSaved(prepared);
-      setStored((n) => n + 1);
+    // Stored and registered as an inquiry in the shop first; the PDF is saved only after that succeeded.
+    setStatus({ kind: "busy", message: t("quote.registering") });
+    const result = await downloadQuotation(prepared, shop);
+    if (!result.ok) {
+      setStatus({ kind: "error", issues: result.issues });
+      return;
     }
-    setStatus({
-      kind: "done",
-      message: result.ok ? t("quote.downloaded", { number: prepared.quote.number }) : t("quote.savedLocallyOnly", { number: prepared.quote.number }),
-    });
+    markSaved(prepared);
+    setStored((n) => n + 1);
+    setStatus({ kind: "done", message: t("quote.downloaded", { number: prepared.quote.number }) });
   };
 
   const send = async () => {
-    if (!isValidEmail(email)) {
-      setEmailError(true);
-      return;
-    }
-    setEmailError(false);
     const prepared = await prepare();
     if (!prepared) return;
     setStatus({ kind: "busy", message: t("quote.sending") });
@@ -183,20 +230,15 @@ export function QuotePanel() {
   return (
     <div className="space-y-5" data-quote-panel>
       <p className="text-sm text-stone-600">{t("quote.intro", { count: moduleCount })}</p>
-      <Segmented
-        label={t("quote.renderings")}
-        value={String(count)}
-        options={[1, 2, 3].map((n) => ({ value: String(n), label: t("quote.renderingsN", { count: n }) }))}
-        onChange={(v) => setCount(Number(v) as RenderingCount)}
-      />
+      <QuoteGallery locked={busy} />
       <div className="grid gap-2 sm:grid-cols-2">
-        <button type="button" className={primaryButtonClass} disabled={busy || moduleCount === 0} onClick={() => void download()}>
+        <button type="button" className={primaryButtonClass} disabled={busy || !ready} onClick={() => withImagesCheck(() => void download())}>
           {t("quote.downloadPdf")}
         </button>
         <button
           type="button"
           className={buttonClass}
-          disabled={busy || moduleCount === 0}
+          disabled={busy || !ready}
           aria-expanded={emailOpen}
           onClick={() => setEmailOpen((open) => !open)}
         >
@@ -209,7 +251,12 @@ export function QuotePanel() {
           className="space-y-2 rounded-xl border border-stone-200 p-3"
           onSubmit={(e) => {
             e.preventDefault();
-            void send();
+            if (!isValidEmail(email)) {
+              setEmailError(true);
+              return;
+            }
+            setEmailError(false);
+            withImagesCheck(() => void send());
           }}
           noValidate
         >
@@ -226,7 +273,7 @@ export function QuotePanel() {
               aria-invalid={emailError}
               className={`w-full rounded-lg border px-3 py-2 text-sm ${emailError ? "border-red-400" : "border-stone-300"}`}
             />
-            <button type="submit" className={primaryButtonClass} disabled={busy}>
+            <button type="submit" className={primaryButtonClass} disabled={busy || !ready}>
               {t("quote.send")}
             </button>
           </div>
@@ -239,20 +286,9 @@ export function QuotePanel() {
       )}
 
       {status.kind === "busy" && (
-        <div className="space-y-2">
-          <p role="status" className="text-sm text-stone-600">
-            {status.message}
-            {status.progress && ` ${Math.round(status.progress.fraction * 100)}%`}
-          </p>
-          {status.progress && (
-            <progress className="h-2 w-full" max={1} value={status.progress.fraction} aria-label={t("photo.progress")} />
-          )}
-          {status.cancel && status.progress && (
-            <button type="button" className={buttonClass} onClick={status.cancel}>
-              {t("photo.cancel")}
-            </button>
-          )}
-        </div>
+        <p role="status" className="text-sm text-stone-600">
+          {status.message}
+        </p>
       )}
       {status.kind === "done" && (
         <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
@@ -262,6 +298,19 @@ export function QuotePanel() {
       {status.kind === "error" && <IssueList issues={status.issues} />}
       <p className="text-xs text-stone-500">{t("quote.note")}</p>
       <QuoteHistory refresh={stored} />
+      {confirm && (
+        <NoImagesConfirm
+          onContinue={() => {
+            const action = confirm;
+            setConfirm(null);
+            action();
+          }}
+          onBack={() => {
+            setConfirm(null);
+            showVisualizations();
+          }}
+        />
+      )}
     </div>
   );
 }

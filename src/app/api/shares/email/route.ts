@@ -5,10 +5,9 @@ import { errorJson, guarded, publicBase, readJson, relayJson } from "@/server/ht
 import { shareUrl } from "@/server/snapshots";
 
 /**
- * POST /api/shares/email {token, email, locale} — "Wyślij link e-mailem": sends an existing link (no new
- * snapshot is created, so retries never duplicate it). Only the session that created the link may send
- * it. The recipient address is used for this e-mail only: it is not stored with the configuration and
- * never returned by any shared-configuration API. Rate-limited by WordPress.
+ * POST /api/shares/email {token, email, locale} — "Wyślij link e-mailem", a CONCEPT: WordPress checks the
+ * request (only the session that created the link, rate-limited) but never sends e-mail. The address is
+ * not stored anywhere.
  */
 export async function POST(request: NextRequest) {
   return guarded(request, { session: "require" }, async (ctx) => {
@@ -26,6 +25,6 @@ export async function POST(request: NextRequest) {
         locale: body.locale === "en" ? "en" : "pl",
       },
     });
-    return relayJson(response, (b) => ({ sent: b.sent === true }));
+    return relayJson(response, (b) => ({ sent: false, concept: b.concept === true }));
   });
 }
