@@ -46,3 +46,6 @@ next-env.d.ts
 /.next-test/
 /test-results/
 /playwright-report/
+
+# Local AI generation test output (paid runs; never published)
+/docs/ai-test/
