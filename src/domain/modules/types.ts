@@ -107,6 +107,12 @@ export interface FurnitureTypeDefinition<C = unknown> {
   commercialFacts?(configuration: C): CommercialFacts;
   /** Confirmations required before ordering (none when absent). */
   confirmations?(configuration: C): readonly OrderConfirmation[];
+  /**
+   * The configurations of a product whose cheapest price is its "from" price in the catalog, derived
+   * from the product's starting configuration (e.g. every size and decor group of a bed, without
+   * optional extras). Absent: the starting configuration itself.
+   */
+  priceCandidates?(configuration: C): readonly C[];
 }
 
 /** One placed piece of furniture. Every instance owns its configuration; nothing is shared. */

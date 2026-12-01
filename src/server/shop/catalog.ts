@@ -2,8 +2,10 @@ import "server-only";
 import { getFurnitureType, isFurnitureTypeId } from "@/domain/modules/registry";
 import { PRODUCT_SKU_PATTERN } from "@/domain/serialization/arrangementJson";
 import type { CatalogProduct, CatalogProblem } from "@/domain/commerce/catalog";
+import { cheapestTotalMinor, priceCandidateItems } from "@/domain/commerce/fromPrice";
 import type { ShopConfig } from "./config";
 import { graphql, ShopUnavailableError, TtlCache, type Fetcher } from "./graphql";
+import { resolveSkus } from "./skus";
 
 /**
  * Runtime discovery of the configurable furniture products. WooCommerce is the source of the product
@@ -135,6 +137,22 @@ async function detectCurrency(config: ShopConfig, fetcher: Fetcher): Promise<str
   throw new ShopUnavailableError("currency_unknown");
 }
 
+/**
+ * Adds each product's "from" price, priced by WooCommerce exactly like an order (same SKU mapping, same
+ * prices). Pricing never blocks the catalog: if the prices cannot be read, the products have none.
+ */
+export async function withFromPrices(config: ShopConfig, products: readonly CatalogProduct[], fetcher?: Fetcher): Promise<CatalogProduct[]> {
+  const candidates = products.map((p) => priceCandidateItems(p));
+  let prices;
+  try {
+    prices = await resolveSkus(config, candidates.flat(2).map((i) => i.sku), { fetcher });
+  } catch (error) {
+    console.warn(`[catalog] "from" prices unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    return products.map((p) => ({ ...p, fromPriceMinor: null }));
+  }
+  return products.map((p, i) => ({ ...p, fromPriceMinor: cheapestTotalMinor(candidates[i], prices) }));
+}
+
 async function loadCatalog(config: ShopConfig, fetcher: Fetcher): Promise<Catalog> {
   const products: CatalogProduct[] = [];
   const problems: CatalogProblem[] = [];
@@ -160,7 +178,8 @@ async function loadCatalog(config: ShopConfig, fetcher: Fetcher): Promise<Catalo
     after = connection.pageInfo.endCursor;
   }
   for (const p of problems) console.warn(`[catalog] excluded product #${p.productId} ${p.sku}: ${p.code} (template "${p.templateId}")`);
-  return { products, problems, currency: await detectCurrency(config, fetcher), loadedAt: new Date().toISOString() };
+  const priced = await withFromPrices(config, products, fetcher);
+  return { products: priced, problems, currency: await detectCurrency(config, fetcher), loadedAt: new Date().toISOString() };
 }
 
 const cache = new TtlCache<Catalog>(10);

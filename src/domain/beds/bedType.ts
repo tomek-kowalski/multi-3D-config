@@ -119,6 +119,20 @@ export function createBedType(product: (typeof BED_PRODUCTS)[number]): Furniture
     category: "bed",
     ...(product.wallMountingSource ? { wallMounting: { face: "back" as const, source: product.wallMountingSource } } : {}),
     nameKey: product.nameKey,
+    // "From" price: the bed alone in every size and decor group; the mattress and add-ons are extras.
+    priceCandidates: (base) =>
+      options.sizes.flatMap((size) =>
+        options.categories.map((category) => ({
+          ...base,
+          size: size.key,
+          decorCategory: category.id,
+          frontDecor: category.decors[0].id,
+          bodyDecor: category.decors[0].id,
+          mattress: false,
+          firmness: null,
+          addons: Object.fromEntries(options.addons.map((a) => [a.id, false])),
+        })),
+      ),
     createDefault: () => defaultConfiguration(options),
     footprint: (c) => volumes(c).footprint,
     states: () => BED_STATES,

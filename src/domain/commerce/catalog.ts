@@ -20,6 +20,11 @@ export interface CatalogProduct {
   /** Serialized default configuration of this product, or null for the template default. */
   readonly defaults: unknown;
   readonly stockStatus: "instock" | "outofstock" | "onbackorder";
+  /**
+   * Lowest price (minor units, gross, catalog currency) of the product: the cheapest of its price
+   * candidates (see FurnitureTypeDefinition.priceCandidates). null/absent: no price could be computed.
+   */
+  readonly fromPriceMinor?: number | null;
 }
 
 export interface CatalogProblem {

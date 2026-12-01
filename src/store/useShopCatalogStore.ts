@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import type { CatalogProduct } from "@/domain/commerce/catalog";
-import { getFurnitureType } from "@/domain/modules/registry";
 import type { ModuleInstance } from "@/domain/modules/types";
 
 /**
@@ -30,14 +29,8 @@ export const useShopCatalogStore = create<ShopCatalogState>()((set) => ({
 }));
 
 /** The module's initial configuration for a product: its own defaults, else the template default. */
-export function productConfiguration(product: CatalogProduct): unknown {
-  const type = getFurnitureType(product.templateId);
-  if (product.defaults !== null) {
-    const parsed = type.parse(product.defaults);
-    if (parsed.ok) return parsed.value;
-  }
-  return type.createDefault();
-}
+/** The configuration a product starts with (re-exported: also used by the server's "from" prices). */
+export { productConfiguration } from "@/domain/commerce/fromPrice";
 
 /** Display name of a placed module: its WooCommerce product name when known. */
 export function productNameOf(module: Pick<ModuleInstance, "productSku">, bySku: ReadonlyMap<string, CatalogProduct>): string | null {

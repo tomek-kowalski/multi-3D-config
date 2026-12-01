@@ -764,6 +764,8 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "catalog.error": "Products could not be loaded from the shop.",
   "catalog.retry": "Try again",
   "catalog.empty": "No products match.",
+  "catalog.fromPrice": "from {price}",
+  "catalog.inRoom": "In the room: {count}",
   "catalog.more": "Show more ({shown} of {total})",
   "catalog.noShop": "No shop is configured: configurator templates are offered (development mode).",
   "issue.shop_sku_not_found": "Product {sku} does not exist in the shop.",
