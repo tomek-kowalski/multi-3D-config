@@ -1,3 +1,4 @@
+import { furnitureAdjacency, type ModuleFace } from "../arrangement/adjacency";
 import type { Arrangement } from "../arrangement/types";
 import { getBedModel, getBedOptions, BED_PRODUCTS } from "../beds/catalog";
 import type { BedConfiguration } from "../beds/bedType";
@@ -49,7 +50,7 @@ import { cleanInstructions, parseEnhancementOptions, type EnhancementOptions } f
  *   carcass's back-left-bottom corner, +x width, +y up, +z towards the front).
  */
 export const SCENE_SCHEMA = "multi3d-scene";
-export const SCENE_VERSION = 2;
+export const SCENE_VERSION = 3;
 
 export type Vec3 = readonly [number, number, number];
 
@@ -117,6 +118,30 @@ export interface SceneFurniture {
   readonly components: readonly SceneComponent[];
 }
 
+/**
+ * A face-to-face relationship between two pieces, from their real volumes and the docking calculation
+ * (src/domain/arrangement/adjacency.ts). `across` and `height` give the contact area (with a gap: the
+ * area where the surfaces face each other): along the shared boundary in plan, measured in piece a's
+ * frame (from its back for a side face, from its left for its front or back), and above the floor.
+ */
+export interface SceneRelation {
+  readonly a: string;
+  readonly faceA: ModuleFace;
+  readonly b: string;
+  readonly faceB: ModuleFace;
+  readonly separationMm: number;
+  readonly contact: boolean;
+  readonly docked: boolean;
+  readonly across: readonly [number, number];
+  readonly height: readonly [number, number];
+}
+
+export interface SceneAdjacency {
+  readonly relations: readonly SceneRelation[];
+  /** Connected pieces (in contact or docked, transitively), each ordered from left to right seen from the front. */
+  readonly assemblies: readonly { readonly id: string; readonly furniture: readonly string[] }[];
+}
+
 export interface SceneOpening {
   readonly id: string;
   readonly kind: "window" | "door";
@@ -181,6 +206,7 @@ export interface Scene {
     readonly openings: readonly SceneOpening[];
   };
   readonly furniture: readonly SceneFurniture[];
+  readonly adjacency: SceneAdjacency;
   readonly materials: Readonly<Record<string, SceneMaterial>>;
   readonly camera: SceneCamera;
   /** Customer styling preferences (environment only, never the furniture). */
@@ -188,7 +214,7 @@ export interface Scene {
 }
 
 const FRAME_TEXT =
-  "Room frame: origin at the floor corner of walls A (back) and D (left); +x along wall A towards wall B (right), +y up, +z from wall A towards wall C (front). Furniture placement = footprint centre x,z, base height y, rotation counter-clockwise from above; at 0° the front faces +z. Component size [w,h,d] and minimum corner [x,y,z] in the furniture frame: origin at the carcass back-left-bottom corner, +x width, +y up, +z towards the front. Window/door: position on its wall (offset from the wall's left end seen from inside, sill height) and design (materials, frame profile, sashes, sill).";
+  "Room frame: origin at the floor corner of walls A (back) and D (left); +x along wall A towards wall B (right), +y up, +z from wall A towards wall C (front). Furniture placement = footprint centre x,z, base height y, rotation counter-clockwise from above; at 0° the front faces +z. Component size [w,h,d] and minimum corner [x,y,z] in the furniture frame: origin at the carcass back-left-bottom corner, +x width, +y up, +z towards the front. Adjacency: face-to-face relations between pieces from their real volumes — faces seen from each piece's own front, separationMm surface to surface (0 = in direct contact), docked = at the configurator's docking position, contact area across (in piece a's frame: from its back for a side face, from its left for front/back) and height above the floor; assemblies = connected pieces in order from left to right seen from the front. Window/door: position on its wall (offset from the wall's left end seen from inside, sill height) and design (materials, frame profile, sashes, sill).";
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const v3 = (x: number, y: number, z: number): Vec3 => [r1(x), r1(y), r1(z)];
@@ -476,6 +502,7 @@ export function exportScene(input: SceneInput): Result<Scene> {
       components,
     });
   }
+  const adjacency = furnitureAdjacency(arrangement);
   const scene: Scene = {
     schema: SCENE_SCHEMA,
     version: SCENE_VERSION,
@@ -489,6 +516,10 @@ export function exportScene(input: SceneInput): Result<Scene> {
       openings,
     },
     furniture,
+    adjacency: {
+      relations: adjacency.relations.map((r) => ({ ...r, across: [r.across[0], r.across[1]], height: [r.height[0], r.height[1]] })),
+      assemblies: adjacency.assemblies.map((g, i) => ({ id: `assembly-${i + 1}`, furniture: [...g.modules] })),
+    },
     materials: table.entries,
     camera: {
       view: input.camera.view,
@@ -515,7 +546,7 @@ const isStr = (v: unknown, max = 200) => typeof v === "string" && v.length > 0 &
 const isHex = (v: unknown) => v === null || (typeof v === "string" && /^#[0-9A-F]{6}$/.test(v));
 
 /**
- * Validates a scene against schema multi3d-scene v1 (structure, types, ranges, counts, material
+ * Validates a scene against schema multi3d-scene (SCENE_VERSION) (structure, types, ranges, counts, material
  * references). The server validates every scene it built before any request is assembled.
  */
 export function validateScene(data: unknown): Result<Scene> {
@@ -560,6 +591,22 @@ export function validateScene(data: unknown): Result<Scene> {
     }
   }
   if (components > MAX_COMPONENTS) return bad("furniture.components");
+  const ids = new Set(s.furniture.map((f) => f.id));
+  const faces = new Set(["left", "right", "front", "back"]);
+  const span = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((n) => isNum(n)) && v[0] <= v[1];
+  const adj = s.adjacency;
+  if (!adj || !Array.isArray(adj.relations) || !Array.isArray(adj.assemblies) || adj.relations.length > MAX_FURNITURE * MAX_FURNITURE) return bad("adjacency");
+  for (const [i, r] of adj.relations.entries()) {
+    const okRelation =
+      ids.has(r.a) && ids.has(r.b) && r.a !== r.b && faces.has(r.faceA) && faces.has(r.faceB) && isNum(r.separationMm, 0) &&
+      typeof r.contact === "boolean" && typeof r.docked === "boolean" && r.contact === (r.separationMm === 0) && span(r.across) && span(r.height);
+    if (!okRelation) return bad(`adjacency.relations.${i}`);
+  }
+  const grouped = new Set<string>();
+  for (const [i, g] of adj.assemblies.entries()) {
+    if (!isStr(g.id, 40) || !Array.isArray(g.furniture) || g.furniture.length < 2 || (g.furniture as unknown[]).some((id) => typeof id !== "string" || !ids.has(id) || grouped.has(id))) return bad(`adjacency.assemblies.${i}`);
+    for (const id of g.furniture) grouped.add(id);
+  }
   const cam = s.camera;
   if (!cam || !isVec(cam.position) || !isVec(cam.target) || !isNum(cam.fov, 5, 120) || !isNum(cam.aspect, 0.3, 3.5) || !isStr(cam.view, 40)) return bad("camera");
   if (!s.styling || !parseEnhancementOptions({ ...s.styling, instructions: "" })) return bad("styling");

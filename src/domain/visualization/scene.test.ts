@@ -66,7 +66,7 @@ const scene = (a: Arrangement = arrangement(), extra: Partial<Parameters<typeof 
 describe("universal scene export", () => {
   it("describes the room: dimensions, walls, floor, ceiling, and every opening with its design", () => {
     const s = scene();
-    expect(s).toMatchObject({ schema: "multi3d-scene", version: 2, units: { length: "mm", angle: "deg" } });
+    expect(s).toMatchObject({ schema: "multi3d-scene", version: 3, units: { length: "mm", angle: "deg" } });
     expect(s.room.size).toEqual([5600, DEFAULT_ROOM.height, 4300]);
     expect(s.room.walls.map((w) => [w.label, w.length])).toEqual([["A", 5600], ["B", 4300], ["C", 5600], ["D", 4300]]);
     expect(s.room.ceiling).toEqual({ height: DEFAULT_ROOM.height, material: null }); // not modelled: not invented
@@ -324,7 +324,7 @@ describe("fidelity regressions: the configuration summary and material descripti
   });
 });
 
-describe("fittings and gaps: stated exactly from the configured positions", () => {
+describe("contacts, gaps and assemblies: stated exactly from the configured geometry", () => {
   const placed = (a: Arrangement, x: number, rotationDeg = 0, z = 250): Arrangement => {
     const added = must(addModule(a, "cabinet"));
     return must(setPlacement(added.arrangement, added.id, { x, z, rotationDeg })).arrangement;
@@ -334,15 +334,18 @@ describe("fittings and gaps: stated exactly from the configured positions", () =
 
   it("touching modules and walls are 0 mm; intentional gaps keep their size; the rules are mandatory", () => {
     const text = configurationSummary(scene(row()));
-    expect(text).toContain("FITTINGS AND GAPS — exact, from the configured positions and dimensions (mandatory)");
+    expect(text).toContain("CONTACTS, GAPS AND ASSEMBLIES — exact, from the configured geometry and docking (mandatory)");
     expect(text).toContain("- 1. cabinet: stands directly on the floor (no gap underneath); back touches wall A (back) — 0 mm, no clearance; left side touches wall D (left) — 0 mm, no clearance.");
-    expect(text).toContain("- 1. cabinet and 2. cabinet touch each other directly — 0 mm: one flush, continuous run; no gap");
-    expect(text).toContain("- 2. cabinet and 3. cabinet: an intentional gap of exactly 400 mm between them — keep it");
-    expect(text).not.toMatch(/1\. cabinet and 3\. cabinet/); // far apart: open space, not a fitting
-    expect(text).toMatch(/Door and drawer fronts keep their configured joints and clearances/);
+    expect(text).toContain("- Connected assembly 1 — 2 separate pieces, in this order from left to right seen from their fronts: 1. cabinet (module-1) → 2. cabinet (module-2).");
+    expect(text).toContain("- Not connected to any other piece: 3. cabinet (module-3).");
+    expect(text).toContain("- 1. cabinet (module-1) right side touches 2. cabinet (module-2) left side: 0 mm surface to surface, direct physical contact (docked); contact area 0–500 mm from the back of piece 1, 0–1800 mm above the floor.");
+    expect(text).toContain("- 2. cabinet (module-2) right side faces 3. cabinet (module-3) left side: exactly 400 mm surface to surface — an intentional gap, keep it");
+    expect(text).not.toMatch(/1\. cabinet \(module-1\) right side (touches|faces) 3\./); // far apart: open space, not a relationship
+    expect(text).not.toMatch(/flush|shadow joint/); // contact is not flush alignment; a seam may show
     const rules = readFileSync("src/server/prompts/furniture-preservation.md", "utf8");
-    expect(rules).toMatch(/## Immutable: fittings and gaps/);
-    expect(rules).toMatch(/Do not introduce any gap, clearance, shadow joint, filler strip or spacing there/);
+    expect(rules).toMatch(/## Immutable: contacts, gaps and assemblies/);
+    expect(rules).toMatch(/Contact does not mean equal size or flush fronts/);
+    expect(rules.match(/^## /gm)).toHaveLength(6); // one section for contacts, gaps and assemblies
   });
 
   it("a rotated piece against a side wall names the face that touches it", () => {

@@ -136,9 +136,11 @@ function footprint(f: SceneFurniture, index: number): Footprint | null {
 const mmText = (gap: number) => `${Math.round(gap)} mm`;
 
 /**
- * FITTINGS AND GAPS: from the footprints of the exported placement and size (the arrangement's own
- * positions): which sides touch a wall or another piece (0 mm — no gap may appear in the photograph),
- * and every intentional gap up to STATED_GAP_MM with its size. Nothing is assumed beyond the data.
+ * CONTACTS, GAPS AND ASSEMBLIES: the floor and walls from the footprints of the exported placement and
+ * size; between pieces from the scene's adjacency (their real volumes and the docking calculation — never
+ * centre positions or overall bounding boxes): the connected assemblies and their order, the touching
+ * surfaces with their contact area, and every facing gap with its exact size. Nothing is assumed beyond
+ * the data.
  */
 function fittingLines(scene: Scene): string[] {
   const [W, , D] = scene.room.size;
@@ -172,28 +174,36 @@ function fittingLines(scene: Scene): string[] {
     }
     lines.push(`- ${p.label}: ${parts.join("; ")}.`);
   });
-  // Neighbours: side by side along x or z, with an overlapping extent on the other axis.
-  for (let i = 0; i < prints.length; i++) {
-    for (let j = i + 1; j < prints.length; j++) {
-      const a = prints[i];
-      const b = prints[j];
-      if (!a || !b) continue;
-      const overlapZ = Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ);
-      const overlapX = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
-      const gapX = Math.max(b.minX - a.maxX, a.minX - b.maxX);
-      const gapZ = Math.max(b.minZ - a.maxZ, a.minZ - b.maxZ);
-      const gap = overlapZ > CONTACT_MM && gapX >= -CONTACT_MM ? gapX : overlapX > CONTACT_MM && gapZ >= -CONTACT_MM ? gapZ : null;
-      if (gap === null || gap > STATED_GAP_MM) continue;
-      lines.push(
-        gap <= CONTACT_MM
-          ? `- ${a.label} and ${b.label} touch each other directly — 0 mm: one flush, continuous run; no gap, no shadow joint, no filler strip, no spacing between them.`
-          : `- ${a.label} and ${b.label}: an intentional gap of exactly ${mmText(gap)} between them — keep it, neither close nor widen it.`,
-      );
-    }
+  lines.push(...adjacencyLines(scene));
+  return lines;
+}
+
+const FACE: Readonly<Record<string, string>> = { left: "left side", right: "right side", front: "front", back: "back" };
+
+/** Between pieces: assemblies (identity and order), then each relation with its surfaces and separation. */
+function adjacencyLines(scene: Scene): string[] {
+  const index = new Map(scene.furniture.map((f, i) => [f.id, i]));
+  const label = (id: string) => {
+    const i = index.get(id)!;
+    const f = scene.furniture[i];
+    return `${i + 1}. ${f.product.name ?? f.type} (${f.id})`;
+  };
+  const lines: string[] = [];
+  for (const g of scene.adjacency.assemblies) {
+    lines.push(`- Connected assembly ${g.id.replace("assembly-", "")} — ${g.furniture.length} separate pieces, in this order from left to right seen from their fronts: ${g.furniture.map(label).join(" → ")}.`);
   }
-  lines.push(
-    "- Door and drawer fronts keep their configured joints and clearances (the small reveals between fronts and to the carcass, as in the component geometry of the scene data): do not close, widen or add any.",
-  );
+  const grouped = new Set(scene.adjacency.assemblies.flatMap((g) => g.furniture));
+  const alone = scene.furniture.filter((f) => !grouped.has(f.id));
+  if (scene.furniture.length > 1 && alone.length > 0) lines.push(`- Not connected to any other piece: ${alone.map((f) => label(f.id)).join(", ")}.`);
+  for (const r of scene.adjacency.relations) {
+    const sideFace = r.faceA === "left" || r.faceA === "right";
+    const area = `${r.across[0]}–${r.across[1]} mm ${sideFace ? "from the back" : "from the left edge"} of piece ${index.get(r.a)! + 1}, ${r.height[0]}–${r.height[1]} mm above the floor`;
+    lines.push(
+      r.contact
+        ? `- ${label(r.a)} ${FACE[r.faceA]} touches ${label(r.b)} ${FACE[r.faceB]}: 0 mm surface to surface, direct physical contact${r.docked ? " (docked)" : ""}; contact area ${area}.`
+        : `- ${label(r.a)} ${FACE[r.faceA]} faces ${label(r.b)} ${FACE[r.faceB]}: exactly ${r.separationMm} mm surface to surface — an intentional gap, keep it; facing area ${area}.`,
+    );
+  }
   return lines;
 }
 
@@ -272,7 +282,7 @@ export function configurationSummary(scene: Scene): string {
     .sort((a, b) => a.x - b.x)
     .map((o) => o.label);
   if (order.length > 1) lines.push(`- From left to right in the photograph: ${order.join(" → ")}.`);
-  if (scene.furniture.length > 0) lines.push("", "FITTINGS AND GAPS — exact, from the configured positions and dimensions (mandatory)", ...fittingLines(scene));
+  if (scene.furniture.length > 0) lines.push("", "CONTACTS, GAPS AND ASSEMBLIES — exact, from the configured geometry and docking (mandatory)", ...fittingLines(scene));
   lines.push("", "CAMERA", ...cameraLines(scene), "", "COLOUR RENDERING");
   lines.push(
     "- Neutral, daylight-balanced white balance: whites stay white, greys stay neutral grey, wood decors keep their stated tone. Lighting, time of day and styling may change brightness and shadows only — never the hue, lightness class or finish class of the furniture, walls or floor.",

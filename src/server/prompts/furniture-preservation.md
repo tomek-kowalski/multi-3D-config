@@ -13,13 +13,6 @@ The goal is a photograph of exactly the configured products in exactly the confi
 - Exact mechanical states: closed stays closed, open stays open; a folded bed is closed vertically inside its carcass; an unfolded bed lies horizontally in front of its carcass.
 - Exact handles: the stated number, type (e.g. straight bar), length, orientation (vertical / horizontal), finish and position on each front. Do not replace them with other handle shapes, knobs or recessed grips, and do not add handles to fronts that have none.
 
-## Immutable: fittings and gaps
-
-- Where the configuration states 0 mm (furniture touching furniture, or furniture touching a wall), the photograph shows exactly that: modules standing side by side form one flush, continuous run, and a piece against a wall stands directly against it. Do not introduce any gap, clearance, shadow joint, filler strip or spacing there.
-- Where the configuration states a gap, keep exactly that gap — do not close or widen it.
-- Furniture stands directly on the floor unless stated otherwise; no visible gap underneath.
-- Keep the configured joints and clearances of doors and drawers (the small reveals between fronts and to the carcass); do not close, widen or add any.
-
 ## Immutable: colours, decors and finishes
 
 - Every surface has the stated material: decor code and name, colour (words and sRGB hex), finish class (matte, satin, gloss, mirror-gloss; metallic where stated) and texture.
@@ -36,6 +29,17 @@ The goal is a photograph of exactly the configured products in exactly the confi
 ## Immutable: camera
 
 - The stated camera position, viewing direction, height, tilt and lens; the stated walls on the left, right and in the background. Do not move the camera, change the perspective or crop to improve the composition.
+
+## Immutable: contacts, gaps and assemblies
+
+The section "CONTACTS, GAPS AND ASSEMBLIES" of the configuration summary (`adjacency` in the scene data) states, for this configuration, the connected assemblies and the order of the pieces within each, which surfaces touch, and the exact surface-to-surface separation in millimetres between facing surfaces, to walls and to the floor. These are fixed geometric constraints, not styling.
+
+- 0 mm is direct physical contact of the stated surfaces. No wall, floor or empty space shows through the contact boundary, and no clearance, ventilation space, filler strip, spacer or other added element appears there. The boundary may read as a thin seam between two separate pieces with a natural contact shadow, never as an open gap.
+- A stated non-zero separation keeps exactly that size: do not close, widen or narrow it.
+- Contact does not mean equal size or flush fronts: each piece keeps its own height, depth, front position and legs or plinth. Do not align, extend or trim pieces to make the run look even.
+- A connected assembly consists of separate products: each keeps its own geometry, construction, materials and identity, in the stated order. Do not move pieces apart, together or elsewhere in the room for visual balance or composition.
+- Door and drawer fronts keep their configured joints and reveals: do not close, widen or add any.
+- Before finalizing, check every stated contact: where the separation is 0 mm, no gap may be visible.
 
 ## Priority
 
