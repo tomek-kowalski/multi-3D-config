@@ -8,7 +8,8 @@ import type { ModuleInstance } from "@/domain/modules/types";
 import type { RoomOpening } from "@/domain/room/types";
 import { useArrangementStore, type ActionResult } from "@/store/useArrangementStore";
 import { usePreviewStore } from "@/store/usePreviewStore";
-import { stateName, typeName } from "./ArrangementPanel";
+import { stateName } from "./ArrangementPanel";
+import { useModuleName } from "./moduleName";
 
 const MENU_WIDTH = 220;
 const ITEM_HEIGHT = 36;
@@ -109,6 +110,7 @@ function stateItemLabel(t: Translate, state: string): string {
  */
 export function FurnitureContextMenu() {
   const t = useT();
+  const nameOf = useModuleName();
   const menu = useArrangementStore((s) => s.contextMenu);
   const entry = useArrangementStore((s) => {
     const m = s.contextMenu;
@@ -136,7 +138,7 @@ export function FurnitureContextMenu() {
       <ContextMenu
         x={menu.x}
         y={menu.y}
-        title={`${typeName(t, entry.typeId)} · ${entry.id}`}
+        title={`${nameOf(entry)} · ${entry.id}`}
         items={items}
         onClose={close}
         dataAttributes={{ "data-furniture-context-menu": entry.id }}

@@ -24,6 +24,8 @@ export interface ShopPriceInfo {
 
 export interface PriceLookup {
   readonly bySku: ReadonlyMap<string, ShopPriceInfo>;
+  /** moduleId → current WooCommerce product name (names change in the shop; never hardcoded). */
+  readonly productNames?: ReadonlyMap<string, string>;
 }
 
 export interface QuoteLine {
@@ -38,8 +40,10 @@ export interface QuoteLine {
 export interface QuoteModule {
   readonly moduleId: ModuleId;
   readonly typeId: string;
-  /** i18n key of the product name. */
+  /** i18n key of the template name: the fallback when the shop gave no product name. */
   readonly nameKey: string;
+  /** The WooCommerce product name when the quotation was made (absent without a shop). */
+  readonly productName?: string;
   readonly dimensions: ModuleFootprint;
   readonly summary: readonly ConfigurationSummaryRow[];
   readonly lines: readonly QuoteLine[];
@@ -110,6 +114,7 @@ export function buildQuote(
       moduleId: m.moduleId,
       typeId: m.typeId,
       nameKey: getFurnitureType(m.typeId).nameKey,
+      ...(prices.productNames?.get(m.moduleId) ? { productName: prices.productNames.get(m.moduleId) } : {}),
       dimensions: m.dimensions,
       summary: m.summary,
       lines,

@@ -8,7 +8,8 @@ import { bindCabinetSession } from "@/store/cabinetSession";
 import { persistArrangement, useArrangementStore, type MenuId } from "@/store/useArrangementStore";
 import { buttonClass, primaryButtonClass } from "@/components/ui/fields";
 import { WallLabelOverlay } from "@/components/three/room/WallLabels";
-import { ArrangementPanel, typeName } from "./ArrangementPanel";
+import { ArrangementPanel } from "./ArrangementPanel";
+import { useModuleName } from "./moduleName";
 import { ModulePanel } from "./ModulePanel";
 import { FurnitureContextMenu } from "./FurnitureContextMenu";
 import { OrderDialog, type OrderDialogTab } from "./OrderDialog";
@@ -63,8 +64,9 @@ export function MainMenu() {
   const activeMenu = useArrangementStore((s) => s.activeMenu);
   const setMenu = useArrangementStore((s) => s.setActiveMenu);
   const selected = useArrangementStore((s) => s.arrangement.modules.find((m) => m.id === s.selectedModuleId));
+  const nameOf = useModuleName();
   const menuLabel = (menu: MenuId) =>
-    menu === "module" && selected ? `${t("menu.module")}: ${typeName(t, selected.typeId)}` : t(`menu.${menu}`);
+    menu === "module" && selected ? `${t("menu.module")}: ${nameOf(selected)}` : t(`menu.${menu}`);
   return (
     <nav aria-label={t("app.menus")} className="grid grid-cols-2 border-b border-stone-200 text-xs font-semibold">
       {MENUS.map((menu, i) => (

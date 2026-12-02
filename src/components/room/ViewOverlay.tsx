@@ -5,9 +5,11 @@ import { detectCollisions } from "@/domain/arrangement/collisions";
 import { formatIssue, useT, type Translate } from "@/i18n";
 import type { Issue } from "@/domain/shared/issues";
 import type { Arrangement } from "@/domain/arrangement/types";
+import type { ModuleInstance } from "@/domain/modules/types";
 import { useArrangementStore } from "@/store/useArrangementStore";
 import { buttonClass, primaryButtonClass } from "@/components/ui/fields";
-import { describeCollision, stateName, typeName } from "./ArrangementPanel";
+import { describeCollision, stateName } from "./ArrangementPanel";
+import { useModuleName } from "./moduleName";
 import { WALL_LETTERS } from "@/domain/room/types";
 import { RoomDimensions, SpacePanel } from "./SpacePanel";
 
@@ -90,6 +92,7 @@ const MAX_COLLISION_NOTES = 3;
  */
 export function CollisionNotes() {
   const t = useT();
+  const nameOf = useModuleName();
   const arrangement = useArrangementStore((s) => s.arrangement);
   const draggingId = useArrangementStore((s) => s.draggingModuleId);
   const wallProposalFor = useArrangementStore((s) => (s.dockingProposal?.kind === "wall" ? s.dockingProposal.moduleId : null));
@@ -97,7 +100,7 @@ export function CollisionNotes() {
     const seen = new Set<string>();
     const label = (id: string) => {
       const m = arrangement.modules.find((x) => x.id === id);
-      if (m) return `${typeName(t, m.typeId)} (${id})`;
+      if (m) return `${nameOf(m)} (${id})`;
       const o = arrangement.room.openings.find((x) => x.id === id);
       return o ? `${t(o.kind === "door" ? "opening.door" : "opening.window")} (${id})` : id;
     };
@@ -105,10 +108,10 @@ export function CollisionNotes() {
       // While a wall-mounted module is being positioned (dragged, or its wall-docking proposal is open),
       // its missing wall mounting is not repeated; it stays reported if the proposal is declined.
       if (issue.kind === "wall-mounting" && (issue.moduleId === draggingId || issue.moduleId === wallProposalFor)) continue;
-      seen.add(describeCollision(t, issue, arrangement.modules, issue.moduleId, label));
+      seen.add(describeCollision(t, issue, arrangement.modules, issue.moduleId, label, nameOf));
     }
     return [...seen];
-  }, [arrangement, t, draggingId, wallProposalFor]);
+  }, [arrangement, t, nameOf, draggingId, wallProposalFor]);
   if (lines.length === 0) return null;
   return (
     <div
@@ -129,10 +132,10 @@ export function CollisionNotes() {
 const NOTICE_MS = 6000;
 
 /** Furniture and windows/doors named as in the menu ("Szafka (module-1)", "Okno (opening-2)"). */
-function labelIssue(t: Translate, arrangement: Arrangement, issue: Issue): Issue {
+function labelIssue(t: Translate, arrangement: Arrangement, issue: Issue, nameOf: (m: ModuleInstance) => string): Issue {
   const label = (id: string) => {
     const m = arrangement.modules.find((x) => x.id === id);
-    if (m) return `${typeName(t, m.typeId)} (${id})`;
+    if (m) return `${nameOf(m)} (${id})`;
     const o = arrangement.room.openings.find((x) => x.id === id);
     if (o) return `${t(o.kind === "door" ? "opening.door" : "opening.window")} (${id})`;
     return id;
@@ -151,6 +154,7 @@ function labelIssue(t: Translate, arrangement: Arrangement, issue: Issue): Issue
  */
 export function ActionNotice() {
   const t = useT();
+  const nameOf = useModuleName();
   const arrangement = useArrangementStore((s) => s.arrangement);
   const notice = useArrangementStore((s) => s.notice);
   const drag = useArrangementStore((s) => s.draggingOpening);
@@ -162,10 +166,10 @@ export function ActionNotice() {
   }, [notice, setNotice]);
   const lines: string[] = [];
   if (drag?.reason) {
-    const { params } = labelIssue(t, arrangement, { code: drag.reason.code, params: drag.reason.code === "opening_moved_off" ? { other: drag.reason.other } : {} });
+    const { params } = labelIssue(t, arrangement, { code: drag.reason.code, params: drag.reason.code === "opening_moved_off" ? { other: drag.reason.other } : {} }, nameOf);
     lines.push(t(`positioning.${drag.reason.code}`, params as Record<string, string>));
   }
-  for (const issue of notice ?? []) lines.push(formatIssue(t, labelIssue(t, arrangement, issue)));
+  for (const issue of notice ?? []) lines.push(formatIssue(t, labelIssue(t, arrangement, issue, nameOf)));
   if (lines.length === 0) return null;
   return (
     <div
@@ -190,11 +194,12 @@ export function ActionNotice() {
 /** Asks the customer to confirm a proposed docking position (previewed in 3D). */
 export function DockingPrompt() {
   const t = useT();
+  const nameOf = useModuleName();
   const proposal = useArrangementStore((s) => s.dockingProposal);
   const modules = useArrangementStore((s) => s.arrangement.modules);
   const describe = (id: string) => {
     const module_ = modules.find((m) => m.id === id);
-    return module_ ? `${typeName(t, module_.typeId)} (${id})` : id;
+    return module_ ? `${nameOf(module_)} (${id})` : id;
   };
   const confirm = useArrangementStore((s) => s.confirmDocking);
   const reject = useArrangementStore((s) => s.rejectDocking);
@@ -215,7 +220,7 @@ export function DockingPrompt() {
     question = t(invalid ? "docking.invalid" : "docking.prompt", { module: describe(proposal.moduleId), target: describe(proposal.targetId), side });
   }
   // Why it cannot dock (invalid) or what docking would block (warning), in the menu's collision wording.
-  const reasons = proposal.issues.map((issue) => describeCollision(t, issue, modules, proposal.moduleId, describe));
+  const reasons = proposal.issues.map((issue) => describeCollision(t, issue, modules, proposal.moduleId, describe, nameOf));
   return (
     <div
       role="alertdialog"

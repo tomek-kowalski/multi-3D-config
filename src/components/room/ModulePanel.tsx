@@ -14,7 +14,7 @@ import type { FurnitureTypeId, ModuleInstance } from "@/domain/modules/types";
 import { useT } from "@/i18n";
 import { useArrangementStore } from "@/store/useArrangementStore";
 import { buttonClass } from "@/components/ui/fields";
-import { typeName } from "./ArrangementPanel";
+import { useModuleName } from "./moduleName";
 import { BedPanel } from "./BedPanel";
 
 /**
@@ -45,6 +45,7 @@ export function ModulePanel() {
   const t = useT();
   const instance = useArrangementStore((s) => s.arrangement.modules.find((m) => m.id === s.selectedModuleId));
   const setMenu = useArrangementStore((s) => s.setActiveMenu);
+  const nameOf = useModuleName();
   if (!instance) {
     return (
       <div className="space-y-3 rounded-xl border border-dashed border-stone-300 p-5 text-center">
@@ -61,7 +62,7 @@ export function ModulePanel() {
       <div className="rounded-xl bg-stone-900 px-4 py-3 text-white">
         <p className="text-[11px] uppercase tracking-[0.14em] text-stone-400">{t("module.editing")}</p>
         <p className="text-base font-semibold">
-          {typeName(t, instance.typeId)} <span className="font-normal text-stone-400">· {instance.id}</span>
+          {nameOf(instance)} <span className="font-normal text-stone-400">· {instance.id}</span>
         </p>
       </div>
       {editor ? editor(instance) : <p className="text-sm text-stone-500">{t("module.noEditor")}</p>}

@@ -6,8 +6,8 @@ import { useLocaleStore, useT } from "@/i18n";
 import { formatMinor } from "@/services/shop";
 import { useArrangementStore } from "@/store/useArrangementStore";
 import { isCurrent, modulePrice, usePricingStore } from "@/store/usePricingStore";
-import { productNameOf, useShopCatalogStore } from "@/store/useShopCatalogStore";
-import { typeName } from "./ArrangementPanel";
+import { useShopCatalogStore } from "@/store/useShopCatalogStore";
+import { moduleDisplayName } from "./moduleName";
 
 /** The module's priced lines merged per WooCommerce product (one SKU = one product position). */
 function productsOf(lines: readonly EvaluatedLine[]) {
@@ -49,10 +49,7 @@ export function LivePrice() {
 
   // Customer-facing names: the WooCommerce product name (from the pricing answer, else the loaded catalog);
   // identical products are numbered "(2)", "(3)" in arrangement order — never technical module ids.
-  const baseNames = modules.map((m) => {
-    const evaluated = evaluation?.modules.find((e) => e.moduleId === m.id);
-    return evaluated?.productName ?? productNameOf(m, catalog) ?? typeName(t, m.typeId);
-  });
+  const baseNames = modules.map((m) => moduleDisplayName(t, m, evaluation, catalog));
   const names = baseNames.map((name, i) => {
     const same = baseNames.filter((n) => n === name).length;
     return same > 1 ? `${name} (${baseNames.slice(0, i + 1).filter((n) => n === name).length})` : name;

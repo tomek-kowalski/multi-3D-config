@@ -133,7 +133,7 @@ export function buildQuotePdf({ quote, images, fonts, t, locale, configurationUr
     doc.setFontSize(12);
     const priceWidth = doc.getTextWidth(priceText);
     doc.text(priceText, PAGE.margin + CONTENT_WIDTH - priceWidth, y + 4.3);
-    text(`${t(entry.nameKey)} · ${entry.moduleId}`, 12, true, PAGE.margin, CONTENT_WIDTH - priceWidth - 4);
+    text(`${entry.productName ?? t(entry.nameKey)} · ${entry.moduleId}`, 12, true, PAGE.margin, CONTENT_WIDTH - priceWidth - 4);
     text(
       `${t("quote.dimensions")}: ${Math.round(entry.dimensions.width)} × ${Math.round(entry.dimensions.height)} × ${Math.round(entry.dimensions.depth)} mm`,
       9,

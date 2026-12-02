@@ -21,15 +21,13 @@ import { isMessageKey, useT, type Translate } from "@/i18n";
 import { downloadBlob } from "@/services/download";
 import { productConfiguration, useShopCatalogStore } from "@/store/useShopCatalogStore";
 import { ProductCatalog } from "./ProductCatalog";
+import { typeName, useModuleName } from "./moduleName";
 import { useArrangementStore, type ActionResult } from "@/store/useArrangementStore";
 import { buttonClass, Card, dangerButtonClass, IssueList, MmField, Segmented, SelectField } from "@/components/ui/fields";
 
 const issuesOf = (r: ActionResult): readonly Issue[] => (r.ok ? [] : r.issues);
 
-export function typeName(t: Translate, typeId: string): string {
-  const key = getFurnitureType(typeId).nameKey;
-  return isMessageKey(key) ? t(key) : typeId;
-}
+export { typeName } from "./moduleName";
 
 export function stateName(t: Translate, state: string): string {
   const key = `state.${state}`;
@@ -46,6 +44,7 @@ export function describeCollision(
   modules: readonly ModuleInstance[],
   selfId?: string,
   label: (id: string) => string = (id) => id,
+  nameOf: (module: ModuleInstance) => string = (module) => typeName(t, module.typeId),
 ): string {
   const phase = issue.phase === "operation" ? ` ${t("collision.duringOperation")}` : "";
   switch (issue.kind) {
@@ -57,7 +56,7 @@ export function describeCollision(
       const self = selfId ?? issue.moduleId;
       const other = issue.moduleId === self ? issue.otherId : issue.moduleId;
       const otherModule = modules.find((m) => m.id === other);
-      return t("collision.module", { module: label(self), other: otherModule ? `${typeName(t, otherModule.typeId)} (${other})` : other }) + phase;
+      return t("collision.module", { module: label(self), other: otherModule ? `${nameOf(otherModule)} (${other})` : other }) + phase;
     }
     case "wall-mounting":
       return t("collision.wallMounting", { module: label(issue.moduleId) });
@@ -110,6 +109,7 @@ function WallContactInfo({ module }: { module: ModuleInstance }) {
 
 function ModuleList({ collisions }: { collisions: readonly CollisionIssue[] }) {
   const t = useT();
+  const nameOf = useModuleName();
   const modules = useArrangementStore((s) => s.arrangement.modules);
   const selectedId = useArrangementStore((s) => s.selectedModuleId);
   const select = useArrangementStore((s) => s.selectModule);
@@ -134,7 +134,7 @@ function ModuleList({ collisions }: { collisions: readonly CollisionIssue[] }) {
                   }`}
                 >
                   <span>
-                    <span className="block text-sm font-medium text-stone-900">{typeName(t, m.typeId)}</span>
+                    <span className="block text-sm font-medium text-stone-900">{nameOf(m)}</span>
                     <span className="block text-xs tabular-nums text-stone-500">
                       {m.id} · {Math.round(fp.width)} × {Math.round(fp.height)} × {Math.round(fp.depth)} mm
                     </span>
@@ -154,6 +154,7 @@ function ModuleList({ collisions }: { collisions: readonly CollisionIssue[] }) {
 
 function SelectedModuleControls({ module, collisions }: { module: ModuleInstance; collisions: readonly CollisionIssue[] }) {
   const t = useT();
+  const nameOf = useModuleName();
   const modules = useArrangementStore((s) => s.arrangement.modules);
   const room = useArrangementStore((s) => s.arrangement.room);
   const arrangement = useArrangementStore((s) => s.arrangement);
@@ -195,7 +196,7 @@ function SelectedModuleControls({ module, collisions }: { module: ModuleInstance
   return (
     <section aria-labelledby="selected-module" className="space-y-4">
       <SectionHeading id="selected-module">
-        {t("arrangement.selected")}: {typeName(t, module.typeId)} · {module.id}
+        {t("arrangement.selected")}: {nameOf(module)} · {module.id}
       </SectionHeading>
       <Card selected>
         <p className="text-xs text-stone-500">{t("arrangement.positionHint")}</p>
@@ -279,7 +280,7 @@ function SelectedModuleControls({ module, collisions }: { module: ModuleInstance
       {own.length > 0 && (
         <ul role="status" className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
           {own.map((issue, i) => (
-            <li key={i}>⚠ {describeCollision(t, issue, modules, module.id)}</li>
+            <li key={i}>⚠ {describeCollision(t, issue, modules, module.id, undefined, nameOf)}</li>
           ))}
         </ul>
       )}

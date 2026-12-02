@@ -82,7 +82,7 @@ export function quoteInquiryText(quote: QuoteDocument): string {
   const out: string[] = [`Oferta ${quote.number} z dnia ${quote.createdAt}`, ""];
   quote.modules.forEach((m, index) => {
     const d = m.dimensions;
-    out.push(`MEBEL ${index + 1}: ${plText(m.nameKey)} (moduł ${m.moduleId})`);
+    out.push(`MEBEL ${index + 1}: ${m.productName ?? plText(m.nameKey)} (moduł ${m.moduleId})`);
     out.push(`Szablon: ${m.typeId} · obrys (szer. × gł. × wys.): ${d.width} × ${d.depth} × ${d.height} mm`);
     for (const row of m.summary) out.push(`  ${plText(row.labelKey)}: ${summaryValue(row)}`);
     out.push("  Produkty:");

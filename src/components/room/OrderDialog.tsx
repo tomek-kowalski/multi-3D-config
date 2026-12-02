@@ -9,10 +9,10 @@ import { browserBff } from "@/services/bff";
 import { cartClaimFor, savedQuoteFor } from "@/services/quotation";
 import { formatMinor, prepareCart, submitCartForm, submitEnquiry, type EnquiryContactInput } from "@/services/shop";
 import { useArrangementStore } from "@/store/useArrangementStore";
-import { productNameOf, useShopCatalogStore } from "@/store/useShopCatalogStore";
 import { buttonClass, IssueList, primaryButtonClass } from "@/components/ui/fields";
 import { QuotePanel } from "./QuotePanel";
 import { describeCollision, typeName } from "./ArrangementPanel";
+import { useModuleName } from "./moduleName";
 import { isCurrent, usePricingStore } from "@/store/usePricingStore";
 import { useQuoteGalleryStore } from "@/store/useQuoteGalleryStore";
 
@@ -65,7 +65,7 @@ export function OrderDialog({ onClose, initialTab = "arrangement" }: { onClose: 
   const t = useT();
   const locale = useLocaleStore((s) => s.locale);
   const arrangement = useArrangementStore((s) => s.arrangement);
-  const catalog = useShopCatalogStore((s) => s.bySku);
+  const nameOf = useModuleName();
   const [tab, setTab] = useState<OrderDialogTab>(initialTab);
   // Closing the dialog stops a visualization still being generated.
   useEffect(() => () => useQuoteGalleryStore.getState().job?.cancel(), []);
@@ -119,7 +119,7 @@ export function OrderDialog({ onClose, initialTab = "arrangement" }: { onClose: 
   const busy = submit.kind === "busy";
   const moduleName = (moduleId: string, typeId: string) => {
     const m = arrangement.modules.find((x) => x.id === moduleId);
-    return (m && productNameOf(m, catalog)) ?? typeName(t, typeId);
+    return m ? nameOf(m) : typeName(t, typeId);
   };
 
   const toCart = async () => {
@@ -228,7 +228,7 @@ export function OrderDialog({ onClose, initialTab = "arrangement" }: { onClose: 
                   <p className="font-semibold">{t("order.collisionsWarning")}</p>
                   <ul className="mt-1 list-disc pl-4">
                     {collisions.map((c, i) => (
-                      <li key={i}>{describeCollision(t, c, arrangement.modules)}</li>
+                      <li key={i}>{describeCollision(t, c, arrangement.modules, undefined, undefined, nameOf)}</li>
                     ))}
                   </ul>
                 </div>

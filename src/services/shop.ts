@@ -117,12 +117,15 @@ export async function submitEnquiry(
 export function priceLookupFromEvaluation(evaluation: ArrangementEvaluation): PriceLookup & { readonly unavailable: ReadonlySet<string> } {
   const bySku = new Map<string, { amount: number; currency: string; name?: string }>();
   const unavailable = new Set<string>();
-  for (const m of evaluation.modules)
+  const productNames = new Map<string, string>();
+  for (const m of evaluation.modules) {
+    if (m.productName) productNames.set(m.moduleId, m.productName);
     for (const line of m.lines) {
       if (line.unitMinor !== null) bySku.set(line.sku, { amount: line.unitMinor / 100, currency: evaluation.currency, ...(line.name ? { name: line.name } : {}) });
       if (line.availability !== "available" && line.availability !== "backorder") unavailable.add(line.sku);
     }
-  return { bySku, unavailable };
+  }
+  return { bySku, unavailable, productNames };
 }
 
 export function formatMinor(minor: number, currency: string, locale: string): string {
