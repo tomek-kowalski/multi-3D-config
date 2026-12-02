@@ -24,6 +24,9 @@ import {
 } from "@/store/useQuoteGalleryStore";
 import { buttonClass, IssueList, primaryButtonClass, SelectField } from "@/components/ui/fields";
 
+/** "Wygeneruj wizualizację 3D" is switched off for now; set to true to enable it again. */
+const AI_GENERATE_ENABLED = false;
+
 const gallery = () => useQuoteGalleryStore.getState();
 const ASPECT = 16 / 9;
 
@@ -442,7 +445,7 @@ export function QuoteGallery({ locked }: { locked: boolean }) {
               <button
                 type="button"
                 className={`${primaryButtonClass} w-full`}
-                disabled={busy || locked || retainedFull || planned.length === 0}
+                disabled={!AI_GENERATE_ENABLED || busy || locked || retainedFull || planned.length === 0}
                 onClick={() => void generateAi()}
                 data-generate-ai
                 data-count={planned.length}

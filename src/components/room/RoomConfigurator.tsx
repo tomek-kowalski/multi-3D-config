@@ -54,6 +54,9 @@ function LanguageSwitch() {
 
 const MENUS: readonly MenuId[] = ["arrangement", "module"];
 
+/** The footer's order button ("Zamówienie") is switched off for now; set to true to enable it again. */
+const ORDER_ENABLED = false;
+
 /** The main menu: A — Układ mebli (arrangement), B — Moduł (selected module). */
 export function MainMenu() {
   const t = useT();
@@ -250,7 +253,7 @@ export function RoomConfigurator() {
             <button type="button" className={`${buttonClass} w-full`} disabled={arrangement.modules.length === 0} onClick={() => setDialogTab("quote")}>
               {t("footer.quote")}
             </button>
-            <button type="button" className={`${primaryButtonClass} w-full`} disabled={arrangement.modules.length === 0} onClick={() => setDialogTab("arrangement")}>
+            <button type="button" className={`${primaryButtonClass} w-full`} disabled={!ORDER_ENABLED || arrangement.modules.length === 0} onClick={() => setDialogTab("arrangement")}>
               {t("footer.order")}
             </button>
           </div>

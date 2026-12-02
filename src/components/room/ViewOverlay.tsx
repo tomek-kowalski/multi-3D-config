@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { useEffect, useMemo } from "react";
 import { detectCollisions } from "@/domain/arrangement/collisions";
 import { formatIssue, useT, type Translate } from "@/i18n";
@@ -11,11 +10,6 @@ import { buttonClass, primaryButtonClass } from "@/components/ui/fields";
 import { describeCollision, stateName, typeName } from "./ArrangementPanel";
 import { WALL_LETTERS } from "@/domain/room/types";
 import { RoomDimensions, SpacePanel } from "./SpacePanel";
-
-/** Logo asset, used unmodified (270 × 300 px); displayed at a responsive height, width from its ratio. */
-export const LOGO_SRC = "/img/clickbed_logo_01.png";
-const LOGO_WIDTH = 270;
-const LOGO_HEIGHT = 300;
 
 const overlayButton =
   "rounded-lg bg-white/90 px-3 py-1.5 text-xs font-medium text-stone-800 shadow-sm backdrop-blur transition-colors hover:bg-white disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-800";
@@ -53,7 +47,7 @@ export function RoomDimensionsPanel({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Logo (top left) and view controls (top right, with the room-dimensions button beneath). */
+/** View controls (top right, with the room-dimensions button beneath). */
 export function ViewOverlay() {
   const t = useT();
   const requestView = useArrangementStore((s) => s.requestView);
@@ -64,16 +58,6 @@ export function ViewOverlay() {
   const menuCollapsed = useArrangementStore((s) => s.menuCollapsed);
   return (
     <>
-      <div className="pointer-events-none absolute left-3 top-3 z-10">
-        <Image
-          src={LOGO_SRC}
-          alt={t("app.logoAlt")}
-          width={LOGO_WIDTH}
-          height={LOGO_HEIGHT}
-          priority
-          className="h-10 w-auto drop-shadow-sm sm:h-14 lg:h-16"
-        />
-      </div>
       <div className={`absolute right-3 z-10 flex flex-col items-end gap-2 ${menuCollapsed ? "top-3 lg:top-24" : "top-3"}`} data-view-controls>
         <div className="flex gap-2">
           <button type="button" className={overlayButton} onClick={() => requestView("room")}>
