@@ -10,6 +10,8 @@ const eslintConfig = defineConfig([
     // Default ignores of eslint-config-next:
     ".next/**",
     ".next-e2e/**",
+    // Generated build output of the local test server (port 3100).
+    ".next-test/**",
     "test-results/**",
     "playwright-report/**",
     "out/**",

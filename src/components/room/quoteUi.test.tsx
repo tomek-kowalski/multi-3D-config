@@ -22,6 +22,15 @@ import { OrderDialog } from "./OrderDialog";
 import { aiCameras } from "./QuoteGallery";
 import { ActionNotice } from "./ViewOverlay";
 
+// "Wygeneruj wizualizację 3D" is switched off in the product (featureSwitches.ts); these tests cover the
+// generation itself, so they run with it on; "AI generation switched off" checks the product state.
+const switches = vi.hoisted(() => ({ aiGenerate: true }));
+vi.mock("./featureSwitches", () => ({
+  get AI_GENERATE_ENABLED() {
+    return switches.aiGenerate;
+  },
+}));
+
 const store = () => useArrangementStore.getState();
 const gallery = () => useQuoteGalleryStore.getState();
 
@@ -184,6 +193,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 beforeEach(() => {
+  switches.aiGenerate = true;
   useLocaleStore.setState({ locale: "pl" });
   store().reset();
   clearQuotationCache();
@@ -339,6 +349,23 @@ describe("quotation gallery", () => {
     expect(quoted).toHaveLength(1);
     expect(quoted[0]).not.toHaveProperty("reference");
     expect(quoted[0].png).toBe(gallery().images[0].png);
+  });
+});
+
+describe("AI generation switched off (featureSwitches.AI_GENERATE_ENABLED = false, as shipped)", () => {
+  it("keeps the generate button disabled and never sends a generation request", async () => {
+    switches.aiGenerate = false;
+    registerPhotoRenderer(renderer());
+    const { calls } = server();
+    act(() => gallery().setAiCamera("front"));
+    render(<OrderDialog onClose={() => {}} initialTab="quote" />);
+    await waitFor(() => expect(screen.getByText(/generowane bezpośrednio z danych konfiguracji/)).toBeTruthy());
+    const button = await waitFor(() => generateButton());
+    expect(button.getAttribute("data-count")).toBe("1"); // planned as usual: only the action is off
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(button);
+    expect(gallery().job).toBeNull();
+    expect(calls.filter((c) => c.key === "POST /api/visualizations/generate")).toHaveLength(0);
   });
 });
 

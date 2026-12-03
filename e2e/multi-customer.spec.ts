@@ -24,8 +24,8 @@ async function customer(browser: Browser): Promise<Customer> {
 }
 
 async function addFurniture(page: Page, name: string) {
-  const row = page.locator("li", { has: page.getByText(name, { exact: true }) }).filter({ has: page.getByRole("button", { name: "Dodaj" }) });
-  await row.getByRole("button", { name: "Dodaj" }).first().click();
+  // The catalog's own button ("Dodaj: <product>"): a selected furniture card also has a "Dodaj obok" action.
+  await page.getByRole("button", { name: `Dodaj: ${name}`, exact: true }).click();
 }
 
 const shareRows = () => harness<{ id: string; token_hash: string; snapshot: string; owner_hash: string | null; quote_id: string | null }[]>("shares");

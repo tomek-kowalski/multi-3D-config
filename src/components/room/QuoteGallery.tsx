@@ -23,9 +23,7 @@ import {
   type GalleryJob,
 } from "@/store/useQuoteGalleryStore";
 import { buttonClass, IssueList, primaryButtonClass, SelectField } from "@/components/ui/fields";
-
-/** "Wygeneruj wizualizację 3D" is switched off for now; set to true to enable it again. */
-const AI_GENERATE_ENABLED = false;
+import { AI_GENERATE_ENABLED } from "./featureSwitches";
 
 const gallery = () => useQuoteGalleryStore.getState();
 const ASPECT = 16 / 9;

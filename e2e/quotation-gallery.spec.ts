@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { AI_GENERATE_ENABLED } from "../src/components/room/featureSwitches";
 import { harness, openConfigurator, richArrangement, seedWorkspace } from "./fixtures";
 import { PHP_URL } from "./playwright.config";
 
@@ -10,7 +11,22 @@ import { PHP_URL } from "./playwright.config";
  * per photograph with its comparison reference kept internal, a quotation with and without photographs
  * (confirmation), the same quotation for download and e-mail, one inquiry in "Zapytania z
  * konfiguratora", and the ordering flow afterwards.
+ *
+ * Production state (commit 6dd9cdc): "Wygeneruj wizualizację 3D" (featureSwitches.AI_GENERATE_ENABLED) and
+ * the footer "Zamówienie" (ORDER_ENABLED in RoomConfigurator.tsx) are switched off. Both are build-time
+ * constants, so this build cannot turn them on. The first test covers what customers can reach in that
+ * state. The tests of the switched-off flows keep all their assertions: they read the switches of the
+ * build under test, are reported as skipped with SWITCHED_OFF while a switch is off, and run as they are
+ * once it is on. The AI generation itself is also covered with the switch on in quoteUi.test.tsx.
  */
+
+const SWITCHED_OFF = "switched off in production (commit 6dd9cdc): runs once the feature switch is on again";
+
+/** Whether the footer "Zamówienie" is switched on in this build (read once the seeded furniture is shown). */
+async function orderEnabled(page: Page): Promise<boolean> {
+  await expect(page.locator("[data-module-card]").first()).toBeVisible();
+  return page.getByRole("button", { name: "Zamówienie", exact: true }).isEnabled();
+}
 
 type Inquiry = { id: number; title: string; content: string; status: string; quote_id: string; delivery: string; visualizations: string };
 
@@ -29,12 +45,105 @@ async function generateAndAccept(page: Page, camera: string, expected: number) {
   await page.getByRole("button", { name: "Akceptuj do oferty" }).click();
 }
 
+test("current production state: AI generation and the footer Zamówienie are off; quotation without photographs, e-mail, inquiry and ordering still work", async ({ browser }) => {
+  test.setTimeout(600_000);
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const generationRequests: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && new URL(r.url()).pathname === "/api/visualizations/generate") generationRequests.push(r.url());
+  });
+  await seedWorkspace(page, richArrangement(5400));
+  await openConfigurator(page);
+  await expect(page.locator("[data-module-card]")).toHaveCount(2);
+
+  // The footer "Zamówienie" is switched off although furniture is placed; "Oferta" works.
+  await expect(page.getByRole("button", { name: "Zamówienie", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Oferta", exact: true }).click();
+  await expect(dialogTitle(page)).toHaveText("Oferta");
+  await expect(page.getByRole("tab", { name: "Oferta" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("[data-quote-gallery]")).toBeVisible();
+  await expect(page.locator("[data-ai-status]")).toHaveAttribute("data-ai-status", "mock");
+
+  // "Wygeneruj wizualizację 3D" is shown with its plan but switched off: no request, nothing in the ledger.
+  const ledgerBefore = (await harness<LedgerRow[]>("ai-ledger")).length;
+  const generate = page.getByRole("button", { name: "Wygeneruj wizualizację 3D" });
+  await expect(generate).toBeVisible();
+  expect(Number(await generate.getAttribute("data-count"))).toBeGreaterThanOrEqual(1);
+  await expect(generate).toBeDisabled();
+  await generate.click({ force: true }); // a disabled button ignores the click
+  await expect(page.locator("[data-gallery-progress]")).toHaveCount(0);
+  await expect(thumbs(page)).toHaveCount(0);
+  await expect(page.getByText("Galeria jest pusta. Wybierz opcje i kliknij „Wygeneruj wizualizację 3D”.")).toBeVisible();
+  expect(await harness<LedgerRow[]>("ai-ledger")).toHaveLength(ledgerBefore);
+
+  // Ordering stays reachable from the dialog: "Cały układ" shows the order tab with both pieces.
+  await page.getByRole("tab", { name: /Cały układ/ }).click();
+  await expect(dialogTitle(page)).toHaveText("Zamówienie");
+  await expect(page.getByRole("article")).toHaveCount(2);
+  await page.getByRole("tab", { name: "Oferta" }).click();
+  await expect(dialogTitle(page)).toHaveText("Oferta");
+
+  // A quotation without photographs: asked first; going back stores nothing.
+  const panel = page.locator("[data-quote-panel]");
+  const quotesBefore = (await harness<{ id: string }[]>("quotes")).length;
+  await page.getByRole("button", { name: "Zapisz PDF na komputerze" }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Oferta bez wizualizacji" });
+  await expect(confirm).toContainText("Czy na pewno chcesz zapisać ofertę bez wizualizacji mebli?");
+  await confirm.getByRole("button", { name: "Wróć do wizualizacji" }).click();
+  await expect(confirm).toHaveCount(0);
+  expect(await harness<unknown[]>("quotes")).toHaveLength(quotesBefore);
+
+  // Continuing: a clean one-page PDF without any image, registered as an inquiry that says so.
+  const download = page.waitForEvent("download", { timeout: 120_000 });
+  await page.getByRole("button", { name: "Zapisz PDF na komputerze" }).click();
+  await confirm.getByRole("button", { name: "Zapisz bez wizualizacji" }).click();
+  const pdf = readFileSync((await (await download).path())!);
+  await expect(panel.locator("[role=status]").last()).toContainText(/Oferta OF-\d{8}-[A-Z2-9]{6} została zapisana jako PDF\./, { timeout: 120_000 });
+  expect(pdfImages(pdf.toString("latin1"))).toBe(0);
+  expect(pdf.toString("latin1").match(/\/Type \/Page\b/g)).toHaveLength(1);
+  const quotes = await harness<{ id: string; number: string }[]>("quotes");
+  expect(quotes).toHaveLength(quotesBefore + 1);
+  const quote = quotes.find((q) => pdf.toString("latin1").includes(q.number))!;
+  expect(quote).toBeTruthy();
+
+  // E-mail (concept), also confirmed: the same quotation, no new reservation, the stored PDF byte-identical.
+  await panel.getByRole("button", { name: "Wyślij ofertę e-mailem" }).click();
+  await panel.getByLabel("Adres e-mail odbiorcy").fill("klient@example.pl");
+  await panel.getByRole("button", { name: "Wyślij", exact: true }).click();
+  await confirm.getByRole("button", { name: "Zapisz bez wizualizacji" }).click();
+  await expect(panel).toContainText(`Oferta ${quote.number} została zarejestrowana do wysyłki na adres klient@example.pl`);
+  expect(await harness<unknown[]>("quotes")).toHaveLength(quotesBefore + 1);
+  const stored = await page.request.get(`/api/quotes/${quote.id}/pdf`);
+  expect(Buffer.compare(await stored.body(), pdf)).toBe(0);
+
+  // One inquiry in "Zapytania z konfiguratora", without visualizations.
+  const inquiries = (await harness<Inquiry[]>("inquiries")).filter((i) => i.quote_id === quote.id);
+  expect(inquiries).toHaveLength(1);
+  expect(inquiries[0].status).toBe("private");
+  expect(inquiries[0].content).toContain("Wizualizacje: brak (oferta bez wizualizacji)");
+
+  // Ordering from the dialog's order tab: cart hand-off linked to this quotation.
+  await page.getByRole("tab", { name: /Cały układ/ }).click();
+  await expect(dialogTitle(page)).toHaveText("Zamówienie");
+  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await page.getByRole("button", { name: "Przejdź do koszyka" }).click();
+  await page.waitForURL(`${PHP_URL}/?harness=cart`);
+  const cart = JSON.parse((await page.locator("body").textContent())!) as { lines: Record<string, { product_id: number }>; quote_id: string; has_arrangement: boolean };
+  expect(Object.values(cart.lines).map((l) => l.product_id)).toEqual(expect.arrayContaining([401, 402, 403, 134, 166]));
+  expect(cart.has_arrangement).toBe(true);
+  expect(cart.quote_id).toBe(quote.id);
+  expect(generationRequests).toEqual([]);
+  await context.close();
+});
+
 test("quotation: Oferta button, titles, optional AI photographs, PDF with and without them, download and e-mail, one inquiry, ordering", async ({ browser }) => {
   test.setTimeout(900_000);
   const context = await browser.newContext();
   const page = await context.newPage();
   await seedWorkspace(page, richArrangement(5400));
   await openConfigurator(page);
+  test.skip(!AI_GENERATE_ENABLED || !(await orderEnabled(page)), SWITCHED_OFF);
 
   // No local photographic rendering for customers.
   await expect(page.getByRole("button", { name: "Renderuj obraz" })).toHaveCount(0);
@@ -169,6 +278,7 @@ test("quotation: Oferta button, titles, optional AI photographs, PDF with and wi
 type LedgerRow = { id: string; status: string; model: string; preset: string; quality: string; size: string; prompt_version: string; reserved_micro: number; cost_micro: number | null; cost_basis: string | null; result_hash: string | null };
 
 test("AI photograph from the configuration data with the mocked provider: estimate, animation, review, acceptance, PDF and ledger", async ({ browser }) => {
+  test.skip(!AI_GENERATE_ENABLED, SWITCHED_OFF);
   test.setTimeout(900_000);
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -259,6 +369,7 @@ const shimmer = (page: Page, selector: string) =>
   });
 
 test("generation animation in a real browser: stages, elapsed time, shimmer, existing images; reduced motion", async ({ browser }) => {
+  test.skip(!AI_GENERATE_ENABLED, SWITCHED_OFF);
   test.setTimeout(600_000);
   const shots = process.env.MULTI3D_E2E_SHOTS;
   for (const reducedMotion of ["no-preference", "reduce"] as const) {
