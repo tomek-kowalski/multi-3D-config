@@ -227,6 +227,7 @@ export function Segmented<V extends string>({
   options,
   onChange,
   aside,
+  labelHidden = false,
 }: {
   label: string;
   value: V;
@@ -234,10 +235,12 @@ export function Segmented<V extends string>({
   onChange: (value: V) => void;
   /** Shown at the end of the label row (e.g. the selected element's price). */
   aside?: ReactNode;
+  /** The label is only for assistive technology (a visible heading already names the choice). */
+  labelHidden?: boolean;
 }) {
   return (
     <fieldset className="space-y-1.5">
-      <legend className="flex w-full items-baseline justify-between gap-3 text-sm font-medium text-stone-800">
+      <legend className={labelHidden ? "sr-only" : "flex w-full items-baseline justify-between gap-3 text-sm font-medium text-stone-800"}>
         <span>{label}</span>
         {aside}
       </legend>

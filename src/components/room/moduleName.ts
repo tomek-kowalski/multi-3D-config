@@ -15,7 +15,13 @@ export function typeName(t: Translate, typeId: string): string {
   return isMessageKey(key) ? t(key) : typeId;
 }
 
-type NamedModule = Pick<ModuleInstance, "id" | "typeId" | "productSku">;
+/** Name of an operational state (e.g. "Złożone"); an unknown state shows its id. */
+export function stateName(t: Translate, state: string): string {
+  const key = `state.${state}`;
+  return isMessageKey(key) ? t(key) : state;
+}
+
+type NamedModule =Pick<ModuleInstance, "id" | "typeId" | "productSku">;
 
 /**
  * Customer-facing name of a placed module. Product names change in WooCommerce (e.g. every season), so

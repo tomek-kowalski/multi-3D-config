@@ -7,8 +7,11 @@ import { ArrangementPanel } from "./ArrangementPanel";
 
 const store = () => useArrangementStore.getState();
 const NO_SPACE = /Brak miejsca po tej stronie/;
-/** "← W lewo" of Duplicate: the first one in its card ("Add next to" follows with its own). */
-const left = () => within(screen.getByText("Powiel moduł").parentElement!).getAllByRole("button", { name: /W lewo/ })[0];
+/** "← W lewo" of Duplicate, opening the selected card's Duplicate module first when it is closed. */
+const left = () => {
+  if (!screen.queryByRole("region", { name: "Powiel moduł" })) fireEvent.click(screen.getByRole("button", { name: "Powiel moduł" }));
+  return within(screen.getByRole("region", { name: "Powiel moduł" })).getByRole("button", { name: /W lewo/ });
+};
 
 afterEach(cleanup);
 beforeEach(() => {

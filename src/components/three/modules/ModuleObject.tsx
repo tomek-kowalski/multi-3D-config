@@ -187,12 +187,12 @@ function useDrag(instance: ModuleInstance) {
 
 /**
  * One placed module: positioned and rotated by its placement, drawn by its type's renderer (the
- * technical volumes only in geometry debugging). Click selects; dragging the selected module moves it
- * on the floor.
+ * technical volumes only in geometry debugging). Click selects (the open menu tab stays: in A the
+ * selected card shows its action toolbar, B shows the selected module); dragging the selected module moves
+ * it on the floor.
  */
 export function ModuleObject({ module, selected, colliding }: { module: ModuleInstance; selected: boolean; colliding: boolean }) {
   const select = useArrangementStore((s) => s.selectModule);
-  const setMenu = useArrangementStore((s) => s.setActiveMenu);
   const openContextMenu = useArrangementStore((s) => s.openContextMenu);
   const type = getFurnitureType(module.typeId);
   const footprint = type.footprint(module.configuration);
@@ -213,7 +213,6 @@ export function ModuleObject({ module, selected, colliding }: { module: ModuleIn
         if (!selected) {
           event.stopPropagation();
           select(module.id);
-          setMenu("module");
         }
       }}
       onPointerDown={selected ? startDrag : undefined}

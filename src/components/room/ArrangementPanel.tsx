@@ -1,38 +1,24 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SectionHeading } from "@/components/configurator/SectionHeading";
 import { detectCollisions, issuesForModule, type CollisionIssue } from "@/domain/arrangement/collisions";
 import { DOCKING_GAP_MM } from "@/domain/arrangement/docking";
 import { moduleFootprint } from "@/domain/arrangement/spatial";
-import { getFurnitureType, listFurnitureTypes } from "@/domain/modules/registry";
-import type { Arrangement } from "@/domain/arrangement/types";
 import type { ModuleInstance } from "@/domain/modules/types";
-import { WALL_IDS, WALL_LETTERS } from "@/domain/room/types";
-import {
-  backWallContact,
-  moduleWallRelations,
-  reportedWallRelations,
-  wallContactDisplay,
-  type WallRelation,
-} from "@/domain/arrangement/wallContact";
 import type { Issue } from "@/domain/shared/issues";
-import { isMessageKey, useT, type Translate } from "@/i18n";
+import { useT, type Translate } from "@/i18n";
 import { downloadBlob } from "@/services/download";
-import { productConfiguration, useShopCatalogStore } from "@/store/useShopCatalogStore";
 import { ProductCatalog } from "./ProductCatalog";
+import { FurnitureActionBar, type FurnitureActionId } from "./actions/FurnitureActionBar";
 import { typeName, useModuleName } from "./moduleName";
 import { useArrangementStore, type ActionResult } from "@/store/useArrangementStore";
-import { buttonClass, Card, dangerButtonClass, IssueList, MmField, Segmented, SelectField } from "@/components/ui/fields";
+import { buttonClass, dangerButtonClass, IssueList } from "@/components/ui/fields";
 
 const issuesOf = (r: ActionResult): readonly Issue[] => (r.ok ? [] : r.issues);
 
-export { typeName } from "./moduleName";
-
-export function stateName(t: Translate, state: string): string {
-  const key = `state.${state}`;
-  return isMessageKey(key) ? t(key) : state;
-}
+export { stateName, typeName } from "./moduleName";
+export { wallRelationText } from "./actions/WallDistancesAction";
 
 /**
  * Human-readable collision line for a module. `selfId`: the module the line is about (a module–module
@@ -63,86 +49,91 @@ export function describeCollision(
   }
 }
 
-/** Localized line for a wall relation, from the shared display rules (src/domain/arrangement/wallContact.ts). */
-export function wallRelationText(t: Translate, relation: WallRelation): string {
-  const display = wallContactDisplay(relation);
-  const params = { wall: display.wallLetter, distance: display.distanceText };
-  return display.kind === "collision"
-    ? t("wallContact.collision", params)
-    : display.kind === "contact"
-      ? t("wallContact.contact", params)
-      : t("wallContact.distance", params);
+/**
+ * Brings the selected card (with its toolbar) into view when the menu scrolls on its own (the desktop
+ * sidebar). Where the whole page scrolls (phones, tablets) nothing moves: the 3D view stays where it was.
+ */
+function revealInMenu(card: HTMLElement) {
+  for (let el = card.parentElement; el; el = el.parentElement) {
+    const overflow = getComputedStyle(el).overflowY;
+    if (overflow !== "auto" && overflow !== "scroll") continue;
+    if (el.scrollHeight <= el.clientHeight) return;
+    const box = el.getBoundingClientRect();
+    const rect = card.getBoundingClientRect();
+    const margin = 8;
+    if (rect.top < box.top + margin) el.scrollTop -= box.top + margin - rect.top;
+    else if (rect.bottom > box.bottom - margin) el.scrollTop += Math.min(rect.bottom - box.bottom + margin, rect.top - box.top - margin);
+    return;
+  }
 }
 
-/** Measured clearance to the walls and, for products that must be wall-mounted, the requirement status. */
-function WallContactInfo({ module }: { module: ModuleInstance }) {
-  const t = useT();
-  const room = useArrangementStore((s) => s.arrangement.room);
-  const relations = reportedWallRelations(moduleWallRelations(room, module));
-  const mounting = getFurnitureType(module.typeId).wallMounting;
-  const back = mounting ? backWallContact(room, module) : null;
-  const tone = (r: WallRelation) =>
-    r.status === "collision" ? "text-red-700" : r.status === "contact" ? "text-emerald-700" : "text-stone-700";
-  return (
-    <div className="space-y-1.5" aria-live="polite">
-      <p className="text-sm font-medium text-stone-800">{t("wallContact.title")}</p>
-      {relations.length === 0 ? (
-        <p className="text-xs text-stone-500">{t("wallContact.none")}</p>
-      ) : (
-        <ul className="space-y-0.5 text-sm tabular-nums">
-          {relations.map((r) => (
-            <li key={r.wall} className={`font-medium ${tone(r)}`} data-wall={r.wall} data-status={r.status}>
-              {wallRelationText(t, r)}
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="text-xs text-stone-500">{t("wallContact.hint")}</p>
-      {mounting && (
-        <p className={`rounded-md px-2 py-1.5 text-xs ${back ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>
-          {t("wallContact.mountingRequired")} {back ? t("wallContact.mountingMet", { wall: WALL_LETTERS[back.wall] }) : t("wallContact.mountingMissing")}
-        </p>
-      )}
-    </div>
-  );
-}
-
+/**
+ * "Meble w pomieszczeniu": one card per piece of furniture (name, module id, dimensions, selection). The
+ * selected card — selected here or in the 3D view, one shared selection — carries the action toolbar.
+ */
 function ModuleList({ collisions }: { collisions: readonly CollisionIssue[] }) {
   const t = useT();
   const nameOf = useModuleName();
   const modules = useArrangementStore((s) => s.arrangement.modules);
   const selectedId = useArrangementStore((s) => s.selectedModuleId);
   const select = useArrangementStore((s) => s.selectModule);
+  // An action that selected a new piece (Duplicate / Add next to) keeps its module open on the new card.
+  const [handOff, setHandOff] = useState<{ moduleId: string; action: FurnitureActionId } | null>(null);
+  // Only for the selection that action made: selecting any other piece afterwards starts closed.
+  if (handOff && handOff.moduleId !== selectedId) setHandOff(null);
+  // The product chosen in "Dodaj obok", for every card: closing the module or moving to the added piece keeps it.
+  const [addNextChoice, setAddNextChoice] = useState("");
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const card = selectedId ? list.current?.querySelector<HTMLElement>(`[data-module-card="${selectedId}"]`) : null;
+    if (card) revealInMenu(card);
+  }, [selectedId]);
   return (
     <section aria-labelledby="module-list" className="space-y-3">
       <SectionHeading id="module-list">{t("arrangement.placed", { count: modules.length })}</SectionHeading>
       {modules.length === 0 ? (
         <p className="rounded-lg border border-dashed border-stone-300 px-3 py-4 text-center text-xs text-stone-500">{t("arrangement.empty")}</p>
       ) : (
-        <ul className="space-y-1.5">
+        <ul ref={list} className="space-y-1.5">
           {modules.map((m) => {
             const fp = moduleFootprint(m);
             const conflicts = issuesForModule(collisions, m.id).length;
+            const selected = m.id === selectedId;
             return (
-              <li key={m.id}>
+              <li
+                key={m.id}
+                data-module-card={m.id}
+                className={`rounded-lg border transition-colors ${selected ? "border-blue-500 bg-blue-50" : "border-stone-200 hover:bg-stone-50"}`}
+              >
                 <button
                   type="button"
-                  aria-pressed={m.id === selectedId}
-                  onClick={() => select(m.id === selectedId ? null : m.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors ${
-                    m.id === selectedId ? "border-blue-500 bg-blue-50" : "border-stone-200 hover:bg-stone-50"
-                  }`}
+                  aria-pressed={selected}
+                  onClick={() => select(selected ? null : m.id)}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-800"
                 >
-                  <span>
+                  <span className="min-w-0">
                     <span className="block text-sm font-medium text-stone-900">{nameOf(m)}</span>
                     <span className="block text-xs tabular-nums text-stone-500">
                       {m.id} · {Math.round(fp.width)} × {Math.round(fp.height)} × {Math.round(fp.depth)} mm
                     </span>
                   </span>
                   {conflicts > 0 && (
-                    <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-700">{t("arrangement.conflicts", { count: conflicts })}</span>
+                    <span className="shrink-0 rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-700">{t("arrangement.conflicts", { count: conflicts })}</span>
                   )}
                 </button>
+                {selected && (
+                  <>
+                    <CollisionWarnings module={m} collisions={collisions} />
+                    <FurnitureActionBar
+                      key={m.id}
+                      module={m}
+                      initialAction={handOff?.moduleId === m.id ? handOff.action : null}
+                      onHandOff={(moduleId, action) => setHandOff({ moduleId, action })}
+                      addNextChoice={addNextChoice}
+                      onAddNextChoice={setAddNextChoice}
+                    />
+                  </>
+                )}
               </li>
             );
           })}
@@ -152,148 +143,19 @@ function ModuleList({ collisions }: { collisions: readonly CollisionIssue[] }) {
   );
 }
 
-function SelectedModuleControls({ module, collisions }: { module: ModuleInstance; collisions: readonly CollisionIssue[] }) {
+/** The selected furniture's own conflicts, named. */
+function CollisionWarnings({ module, collisions }: { module: ModuleInstance; collisions: readonly CollisionIssue[] }) {
   const t = useT();
   const nameOf = useModuleName();
   const modules = useArrangementStore((s) => s.arrangement.modules);
-  const room = useArrangementStore((s) => s.arrangement.room);
-  const arrangement = useArrangementStore((s) => s.arrangement);
-  const store = useArrangementStore.getState;
-  // The result of the last action, valid only for the arrangement it was computed on: once anything
-  // moves or changes (drag, docking, another edit), an old "no space" notice no longer describes the scene.
-  const [result, setResult] = useState<{ issues: readonly Issue[]; for: Arrangement | null }>({ issues: [], for: null });
-  const issues = result.for === arrangement ? result.issues : [];
-  const catalog = useShopCatalogStore((s) => s.bySku);
-  // "Add next to": the shop's configurable products seen in the picker; templates only without a shop.
-  const nextOptions = useMemo(
-    () =>
-      catalog.size > 0
-        ? [...catalog.values()].map((p) => ({ value: `sku:${p.sku}`, label: p.name }))
-        : listFurnitureTypes().map((ty) => ({ value: `type:${ty.id}`, label: typeName(t, ty.id) })),
-    [catalog, t],
-  );
-  const [nextChoice, setNextChoice] = useState("");
-  const nextValue = nextOptions.some((o) => o.value === nextChoice) ? nextChoice : (nextOptions[0]?.value ?? "");
-  const addNext = (side: "left" | "right") => {
-    if (nextValue.startsWith("sku:")) {
-      const product = catalog.get(nextValue.slice(4));
-      if (product) return run(store().addModuleNextTo(product.templateId, side, { productSku: product.sku, configuration: productConfiguration(product) }));
-    }
-    run(store().addModuleNextTo(nextValue.slice(5), side));
-  };
-  const type = getFurnitureType(module.typeId);
-  const footprint = type.footprint(module.configuration);
-  const states = type.states(module.configuration);
-  const run = (r: ActionResult) => setResult({ issues: issuesOf(r), for: store().arrangement });
   const own = issuesForModule(collisions, module.id);
-  const place = (key: "x" | "y" | "z" | "rotationDeg") => (v: number) => {
-    const result = store().setPlacement(module.id, { [key]: v });
-    // A typed position near another cabinet gets the same docking offer as a drag.
-    if (result.ok && key !== "y") store().proposeDockingFor(module.id);
-    return issuesOf(result);
-  };
-
+  if (own.length === 0) return null;
   return (
-    <section aria-labelledby="selected-module" className="space-y-4">
-      <SectionHeading id="selected-module">
-        {t("arrangement.selected")}: {nameOf(module)} · {module.id}
-      </SectionHeading>
-      <Card selected>
-        <p className="text-xs text-stone-500">{t("arrangement.positionHint")}</p>
-        <div className="grid grid-cols-2 gap-2">
-          <MmField label={t("arrangement.x")} value={module.placement.x} min={0} max={room.width} onCommit={place("x")} />
-          <MmField label={t("arrangement.z")} value={module.placement.z} min={0} max={room.depth} onCommit={place("z")} />
-          <MmField label={t("arrangement.y")} value={module.placement.y} min={0} max={Math.max(0, room.height - footprint.height)} onCommit={place("y")} />
-          <MmField label={t("arrangement.rotation")} unit="°" step={0.1} value={module.placement.rotationDeg} onCommit={place("rotationDeg")} />
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" className={buttonClass} onClick={() => run(store().rotateModule(module.id, 90))}>
-            ⟲ {t("arrangement.rotateLeft")}
-          </button>
-          <button type="button" className={buttonClass} onClick={() => run(store().rotateModule(module.id, -90))}>
-            ⟳ {t("arrangement.rotateRight")}
-          </button>
-        </div>
-        <div className="space-y-1.5">
-          <p className="text-sm font-medium text-stone-800">{t("arrangement.snapToWall")}</p>
-          <div className="grid grid-cols-4 gap-1.5">
-            {WALL_IDS.map((wall) => (
-              <button key={wall} type="button" className={`${buttonClass} px-2 text-xs`} onClick={() => run(store().snapToWall(module.id, wall))}>
-                {t(`wall.${wall}`)}
-              </button>
-            ))}
-          </div>
-          <div className="space-y-1 pt-1">
-            <button
-              type="button"
-              className={`${buttonClass} w-full`}
-              onClick={() => {
-                store().requestWallDocking(module.id);
-                // Already against a wall: nothing to do; otherwise say if no wall can take it.
-                if (!store().dockingProposal && !backWallContact(room, module)) run({ ok: false, issues: [{ code: "wall_docking_none" }] });
-              }}
-            >
-              {t("wallDocking.request")}
-            </button>
-            <p className="text-xs text-stone-500">{t("wallDocking.requestHint")}</p>
-          </div>
-        </div>
-        <WallContactInfo module={module} />
-        {states.length > 1 && (
-          <Segmented
-            label={t("arrangement.state")}
-            value={module.state}
-            options={states.map((s) => ({ value: s, label: stateName(t, s) }))}
-            onChange={(s) => run(store().setModuleState(module.id, s))}
-          />
-        )}
-      </Card>
-
-      <Card>
-        <p className="text-sm font-medium text-stone-800">{t("arrangement.duplicate")}</p>
-        <p className="text-xs text-stone-500">{t("arrangement.duplicateHint")}</p>
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" className={buttonClass} onClick={() => run(store().duplicateSelected("left"))}>
-            ← {t("arrangement.toLeft")}
-          </button>
-          <button type="button" className={buttonClass} onClick={() => run(store().duplicateSelected("right"))}>
-            {t("arrangement.toRight")} →
-          </button>
-        </div>
-        <SelectField
-          label={t("arrangement.addNextTo")}
-          value={nextValue}
-          options={nextOptions}
-          onChange={setNextChoice}
-        />
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" className={buttonClass} onClick={() => addNext("left")}>
-            ← {t("arrangement.toLeft")}
-          </button>
-          <button type="button" className={buttonClass} onClick={() => addNext("right")}>
-            {t("arrangement.toRight")} →
-          </button>
-        </div>
-      </Card>
-      <IssueList issues={issues} />
-
-      {own.length > 0 && (
-        <ul role="status" className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          {own.map((issue, i) => (
-            <li key={i}>⚠ {describeCollision(t, issue, modules, module.id, undefined, nameOf)}</li>
-          ))}
-        </ul>
-      )}
-
-      <div className="grid grid-cols-2 gap-2">
-        <button type="button" className={buttonClass} onClick={() => store().setActiveMenu("module")}>
-          {t("arrangement.configure")}
-        </button>
-        <button type="button" className={dangerButtonClass} onClick={() => run(store().removeModule(module.id))}>
-          {t("arrangement.remove")}
-        </button>
-      </div>
-    </section>
+    <ul role="status" className="mx-2 mb-2 space-y-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+      {own.map((issue, i) => (
+        <li key={i}>⚠ {describeCollision(t, issue, modules, module.id, undefined, nameOf)}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -361,12 +223,9 @@ function ArrangementFile() {
 /** Menu B — the complete furniture arrangement. */
 export function ArrangementPanel() {
   const arrangement = useArrangementStore((s) => s.arrangement);
-  const selectedId = useArrangementStore((s) => s.selectedModuleId);
   const collisions = useMemo(() => detectCollisions(arrangement), [arrangement]);
-  const selected = arrangement.modules.find((m) => m.id === selectedId);
   return (
     <div className="space-y-8">
-      {selected && <SelectedModuleControls key={selected.id} module={selected} collisions={collisions} />}
       <ModuleList collisions={collisions} />
       <DockingSetting />
       <ProductCatalog />
