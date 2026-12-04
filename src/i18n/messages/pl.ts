@@ -172,6 +172,7 @@ export const pl = {
   "state.unfolded": "Rozłożone",
 
   "collision.outsideRoom": "{module} wychodzi poza pomieszczenie",
+  "arrangement.bringIntoRoom": "Przesuń z powrotem do pomieszczenia",
   "collision.opening": "{module} zasłania {opening} lub jego strefę wolną",
   "collision.module": "{module} koliduje z: {other}",
   "collision.duringOperation": "(podczas rozkładania)",
@@ -429,6 +430,10 @@ export const pl = {
   "issue.opening_not_found": "Nie znaleziono otworu {id}.",
   "issue.module_not_found": "Nie znaleziono modułu.",
   "issue.no_space_beside": "Brak miejsca po tej stronie — moduł wyszedłby poza pomieszczenie lub nachodziłby na inny mebel.",
+  "issue.outside_room": "Nie zastosowano: {module} wyszedłby poza pomieszczenie. Meble muszą mieścić się między ścianami, podłogą i sufitem.",
+  "issue.room_too_small_for_module": "Pomieszczenia nie można tak zmniejszyć: {module} znalazłby się poza nim. Najpierw przesuń lub zmniejsz mebel.",
+  "issue.cannot_fit_room": "{module} nie mieści się w pomieszczeniu w tym ustawieniu — obróć go, zmniejsz albo powiększ pomieszczenie.",
+  "issue.loaded_outside_room": "{module} znajduje się poza pomieszczeniem we wczytanym projekcie. Użyj „Przesuń z powrotem do pomieszczenia” na jego karcie.",
   "issue.unknown_state": "Ten mebel nie ma stanu „{state}”.",
   "issue.no_selection": "Najpierw wybierz moduł.",
   "issue.invalid_document": "Plik ma nieprawidłową strukturę.",
@@ -452,6 +457,7 @@ export const pl = {
   "issue.bed.invalid_document": "Nieprawidłowy zapis konfiguracji łóżka.",
 
   "cabinetIssue.generic": "{message}",
+  "cabinetIssue.outside_room": "{message}",
   "cabinetIssue.not_finite": "{message}",
   "cabinetIssue.not_positive": "{message}",
   "cabinetIssue.below_minimum": "{message}",

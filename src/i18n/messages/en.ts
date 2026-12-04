@@ -171,6 +171,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "state.unfolded": "Unfolded",
 
   "collision.outsideRoom": "{module} extends beyond the room",
+  "arrangement.bringIntoRoom": "Move back into the room",
   "collision.opening": "{module} blocks {opening} or its keep-free zone",
   "collision.module": "{module} collides with: {other}",
   "collision.duringOperation": "(while unfolding)",
@@ -428,6 +429,10 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "issue.opening_not_found": "Opening {id} not found.",
   "issue.module_not_found": "Module not found.",
   "issue.no_space_beside": "No space on that side — the module would leave the room or overlap another piece.",
+  "issue.outside_room": "Not applied: {module} would extend beyond the room. Furniture must stay inside the room's walls, floor and ceiling.",
+  "issue.room_too_small_for_module": "The room cannot be made this small: {module} would end up outside it. Move or resize the furniture first.",
+  "issue.cannot_fit_room": "{module} does not fit in the room in this orientation — rotate it, make it smaller or enlarge the room.",
+  "issue.loaded_outside_room": "{module} is outside the room in the loaded design. Use \"Move back into the room\" in its card.",
   "issue.unknown_state": "This furniture has no state \"{state}\".",
   "issue.no_selection": "Select a module first.",
   "issue.invalid_document": "The file has an invalid structure.",
@@ -451,6 +456,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "issue.bed.invalid_document": "Invalid bed configuration record.",
 
   "cabinetIssue.generic": "The cabinet rules do not allow this change.",
+  "cabinetIssue.outside_room": "The cabinet would extend beyond the room — the change was not applied. Move it away from the wall or choose a smaller size.",
   "cabinetIssue.not_finite": "{field}: enter a number in millimetres.",
   "cabinetIssue.not_positive": "{field} must be greater than zero.",
   "cabinetIssue.below_minimum": "{field} must be at least {min} mm.",

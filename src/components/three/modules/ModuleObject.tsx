@@ -113,11 +113,12 @@ type ControlsLike = { enabled: boolean } | null;
 
 /**
  * Moves the selected module while the pointer is down: intersects the pointer ray with the floor and
- * writes the new centre through the same `setPlacement` as the numeric inputs.
+ * writes the new centre through `dragTo`: the same validated `setPlacement` as the numeric inputs, kept
+ * inside the room (at a wall the module stops and slides along it, it never leaves the room).
  */
 function useDrag(instance: ModuleInstance) {
   const get = useThree((s) => s.get);
-  const setPlacement = useArrangementStore((s) => s.setPlacement);
+  const dragTo = useArrangementStore((s) => s.dragTo);
   const id = instance.id;
 
   useEffect(() => {
@@ -138,7 +139,7 @@ function useDrag(instance: ModuleInstance) {
       const point = raycaster.ray.intersectPlane(plane, hit);
       if (!point) return;
       const snap = (v: number) => Math.round(v / DRAG_SNAP_MM) * DRAG_SNAP_MM;
-      setPlacement(id, { x: snap(point.x * 1000 + drag.offsetX), z: snap(point.z * 1000 + drag.offsetZ) });
+      dragTo(id, snap(point.x * 1000 + drag.offsetX), snap(point.z * 1000 + drag.offsetZ));
       // Live docking preview (the question is asked once, on drop).
       useArrangementStore.getState().proposeDockingFor(id);
       get().invalidate();
@@ -161,7 +162,7 @@ function useDrag(instance: ModuleInstance) {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
-  }, [get, id, setPlacement]);
+  }, [get, id, dragTo]);
 
   return (event: ThreeEvent<PointerEvent>) => {
     if (event.button !== 0) return;

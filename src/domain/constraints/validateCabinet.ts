@@ -14,7 +14,8 @@ import type {
   NumericField,
 } from "../furniture/types";
 
-export type CabinetValidationField = NumericField | `materials.${MaterialSlot}` | "compartments" | "attachments";
+/** `placement`: the cabinet's place in the room (it must stay inside the room; checked by the arrangement). */
+export type CabinetValidationField = NumericField | `materials.${MaterialSlot}` | "compartments" | "attachments" | "placement";
 
 export type CabinetValidationCode =
   | "not_finite"
@@ -48,7 +49,8 @@ export type CabinetValidationCode =
   | "interior_drawer_without_door"
   | "invalid_drawer_heights"
   | "invalid_handle"
-  | "handle_out_of_bounds";
+  | "handle_out_of_bounds"
+  | "outside_room";
 
 export interface CabinetValidationError {
   readonly field: CabinetValidationField;

@@ -31,6 +31,8 @@ import { setNumericField } from "@/domain/furniture/fields";
 import type { MaterialId, MaterialSlot } from "@/domain/furniture/materials";
 import type { CabinetConfiguration, NumericField } from "@/domain/furniture/types";
 
+export type ConfigurationGuard = (candidate: CabinetConfiguration) => readonly CabinetValidationError[];
+
 export type CommitResult = { readonly ok: true } | { readonly ok: false; readonly errors: readonly CabinetValidationError[] };
 
 /** A typed value that was rejected; kept so the form can show it with its errors. */
@@ -60,6 +62,12 @@ export interface ConfiguratorState {
   readonly rejection: Rejection | null;
   readonly selectedCompartmentId: CompartmentId | null;
   readonly viewCommand: ViewCommand | null;
+  /**
+   * Extra validation of the editing context (the cabinet's place in the room arrangement): a candidate
+   * it objects to is rejected like any invalid configuration. null: the standalone cabinet.
+   */
+  readonly configurationGuard: ConfigurationGuard | null;
+  setConfigurationGuard: (guard: ConfigurationGuard | null) => void;
 
   setNumericField: (field: NumericField, value: number) => CommitResult;
   setMaterial: (slot: MaterialSlot, materialId: MaterialId) => CommitResult;
@@ -113,9 +121,10 @@ export const useConfiguratorStore = create<ConfiguratorState>()((set, get) => {
     extra: Partial<ConfiguratorState> = {},
   ): CommitResult => {
     const validation = validateCabinet(candidate);
-    if (!validation.isValid) {
-      if (source) set({ rejection: { source, errors: validation.errors } });
-      return { ok: false, errors: validation.errors };
+    const errors = validation.isValid ? (get().configurationGuard?.(candidate) ?? []) : validation.errors;
+    if (errors.length > 0) {
+      if (source) set({ rejection: { source, errors } });
+      return { ok: false, errors };
     }
     const { configuration, selectedCompartmentId } = get();
     set({
@@ -171,6 +180,9 @@ export const useConfiguratorStore = create<ConfiguratorState>()((set, get) => {
     rejection: null,
     selectedCompartmentId: null,
     viewCommand: null,
+    configurationGuard: null,
+
+    setConfigurationGuard: (guard) => set({ configurationGuard: guard }),
 
     setNumericField: (field, value) => {
       const { configuration, pendingInputs } = get();

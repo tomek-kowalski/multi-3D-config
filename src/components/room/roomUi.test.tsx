@@ -311,7 +311,7 @@ describe("collision note in the 3D view", () => {
     store().addModule("cabinet");
     store().addModule("clickbed-o");
     act(() => {
-      store().setPlacement("module-2", { x: 900 }); // bed pushed onto the cabinet
+      store().setPlacement("module-2", { x: 1200 }); // bed pushed onto the cabinet (still inside the room)
     });
     render(<CollisionNotes />);
     const note = screen.getByRole("status");

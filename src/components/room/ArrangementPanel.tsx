@@ -148,14 +148,30 @@ function CollisionWarnings({ module, collisions }: { module: ModuleInstance; col
   const t = useT();
   const nameOf = useModuleName();
   const modules = useArrangementStore((s) => s.arrangement.modules);
+  const [recoveryIssues, setRecoveryIssues] = useState<readonly Issue[]>([]);
   const own = issuesForModule(collisions, module.id);
   if (own.length === 0) return null;
+  // Furniture outside the room (only possible in a loaded design) can be moved straight back in.
+  const outside = own.some((i) => i.kind === "outside-room" && i.phase === "static" && i.moduleId === module.id);
   return (
-    <ul role="status" className="mx-2 mb-2 space-y-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-      {own.map((issue, i) => (
-        <li key={i}>⚠ {describeCollision(t, issue, modules, module.id, undefined, nameOf)}</li>
-      ))}
-    </ul>
+    <div className="mx-2 mb-2 space-y-2">
+      <ul role="status" className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+        {own.map((issue, i) => (
+          <li key={i}>⚠ {describeCollision(t, issue, modules, module.id, undefined, nameOf)}</li>
+        ))}
+      </ul>
+      {outside && (
+        <button
+          type="button"
+          data-bring-into-room
+          className={`${buttonClass} w-full`}
+          onClick={() => setRecoveryIssues(issuesOf(useArrangementStore.getState().bringIntoRoom(module.id)))}
+        >
+          {t("arrangement.bringIntoRoom")}
+        </button>
+      )}
+      <IssueList issues={recoveryIssues} />
+    </div>
   );
 }
 

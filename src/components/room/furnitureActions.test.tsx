@@ -59,6 +59,8 @@ describe("furniture card action toolbar", () => {
   });
 
   it("does not change the selection when an action is used", () => {
+    // Away from the back wall: the 2162 mm wide bed turned by 90° must still fit inside the room.
+    store().setPlacement("module-2", { z: 1500 });
     render(<ArrangementPanel />);
     fireEvent.click(screen.getByRole("button", { name: "Obrót" }));
     fireEvent.click(screen.getByRole("button", { name: /Obróć w lewo/ }));

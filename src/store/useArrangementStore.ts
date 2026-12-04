@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { proposeDocking, type DockingProposal } from "@/domain/arrangement/docking";
 import { detectCollisions, openingMotionObstacles } from "@/domain/arrangement/collisions";
 import { checkFrontMotion, movableFronts } from "@/domain/arrangement/frontMotion";
+import { constrainIntoRoom, containmentViolations, modulesOutsideRoom } from "@/domain/arrangement/containment";
 import { assistOpeningPosition, type OpeningPositioning } from "@/domain/room/openingMotion";
 import { usePreviewStore } from "./usePreviewStore";
 
@@ -137,10 +138,22 @@ export interface ArrangementState {
   duplicateSelected: (side: Side) => ActionResult;
   removeModule: (id: ModuleId) => ActionResult;
   setPlacement: (id: ModuleId, patch: Partial<Placement>) => ActionResult;
+  /**
+   * Moves the module (dragging in the 3D view) to the requested plan position, constrained to the room:
+   * where the module would reach beyond a wall it stops at (slides along) that wall instead.
+   */
+  dragTo: (id: ModuleId, x: number, z: number) => ActionResult;
+  /**
+   * Recovery for furniture that is outside the room (an imported or older saved arrangement): moves it
+   * straight back in, to the nearest position inside the room. Only on the customer's request.
+   */
+  bringIntoRoom: (id: ModuleId) => ActionResult;
   rotateModule: (id: ModuleId, deltaDeg: number) => ActionResult;
   snapToWall: (id: ModuleId, wall: WallId) => ActionResult;
   setModuleState: (id: ModuleId, state: OperationalStateId) => ActionResult;
   updateModuleConfiguration: (id: ModuleId, configuration: unknown) => ActionResult;
+  /** Validates a configuration change exactly as `updateModuleConfiguration` would, without committing it. */
+  checkModuleConfiguration: (id: ModuleId, configuration: unknown) => ActionResult;
   selectModule: (id: ModuleId | null) => void;
 
   setActiveMenu: (menu: MenuId) => void;
@@ -211,12 +224,43 @@ function workspaceStorage(): Storage | null {
 }
 const OK: ActionResult = { ok: true };
 
+/**
+ * A loaded arrangement (import, shared link, restored tab) is never altered, even when furniture in it
+ * lies outside the room: the first such piece is selected (its card offers "move back into the room")
+ * and a notice names every one, so nothing stays unreachable.
+ */
+function outsideRoomRecovery(arrangement: Arrangement): Partial<ArrangementState> {
+  const outside = modulesOutsideRoom(arrangement);
+  if (outside.length === 0) return {};
+  return {
+    selectedModuleId: outside[0],
+    selectedOpeningId: null,
+    wallSelected: false,
+    activeMenu: "arrangement",
+    notice: outside.map((module) => ({ code: "loaded_outside_room", params: { module } })),
+  };
+}
+
 export const useArrangementStore = create<ArrangementState>()((set, get) => {
+  /**
+   * The single write path of arrangement edits: the candidate is committed only when it keeps every
+   * module inside the room (see containmentViolations); otherwise nothing changes — the last valid
+   * position and configuration stay, and so does the selection.
+   */
+  const check = <T extends { arrangement: Arrangement }>(result: Result<T>): ActionResult => {
+    if (!result.ok) return { ok: false, issues: result.issues };
+    const current = get().arrangement;
+    const outside = containmentViolations(current, result.value.arrangement);
+    if (outside.length === 0) return OK;
+    const code = result.value.arrangement.room !== current.room ? "room_too_small_for_module" : "outside_room";
+    return { ok: false, issues: outside.map((module) => ({ code, params: { module } })) };
+  };
   const apply = <T extends { arrangement: Arrangement }>(
     result: Result<T>,
     after?: (value: T) => Partial<ArrangementState>,
   ): ActionResult => {
-    if (!result.ok) return { ok: false, issues: result.issues };
+    const verdict = check(result);
+    if (!verdict.ok || !result.ok) return verdict;
     set({ arrangement: result.value.arrangement, ...(after ? after(result.value) : {}) });
     return OK;
   };
@@ -347,6 +391,26 @@ export const useArrangementStore = create<ArrangementState>()((set, get) => {
     // is re-evaluated right after the move (proposeDockingFor) and kept if still valid (no flicker).
     setPlacement: (id, patch) =>
       apply(ops.setPlacement(get().arrangement, id, patch), () => (get().draggingModuleId === id ? {} : { dockingProposal: null })),
+    dragTo: (id, x, z) => {
+      const instance = get().arrangement.modules.find((m) => m.id === id);
+      if (!instance) return { ok: false, issues: [{ code: "module_not_found", params: { id } }] };
+      const placement = constrainIntoRoom(get().arrangement.room, instance, { ...instance.placement, x, z });
+      // It cannot fit in this orientation at all: it stays where it is (never leaves the room).
+      if (!placement) return { ok: false, issues: [{ code: "outside_room", params: { module: id } }] };
+      if (placement.x === instance.placement.x && placement.z === instance.placement.z && placement.y === instance.placement.y) return OK;
+      return get().setPlacement(id, { x: placement.x, y: placement.y, z: placement.z });
+    },
+    bringIntoRoom: (id) => {
+      const instance = get().arrangement.modules.find((m) => m.id === id);
+      if (!instance) return { ok: false, issues: [{ code: "module_not_found", params: { id } }] };
+      const placement = constrainIntoRoom(get().arrangement.room, instance);
+      if (!placement) return { ok: false, issues: [{ code: "cannot_fit_room", params: { module: id } }] };
+      return apply(ops.setPlacement(get().arrangement, id, { x: placement.x, y: placement.y, z: placement.z }), () => ({
+        ...furnitureSelection(id),
+        dockingProposal: null,
+        notice: null, // the "outside the room" notice no longer applies
+      }));
+    },
     rotateModule: (id, delta) => apply(ops.rotateModule(get().arrangement, id, delta)),
     snapToWall: (id, wall) => apply(ops.snapToWall(get().arrangement, id, wall), () => ({ activeWall: wall })),
     // Changing the state (e.g. unfolding a bed) must not create a physical collision: refused, with the obstacles.
@@ -365,6 +429,7 @@ export const useArrangementStore = create<ArrangementState>()((set, get) => {
       return apply(result);
     },
     updateModuleConfiguration: (id, configuration) => apply(ops.updateModuleConfiguration(get().arrangement, id, configuration)),
+    checkModuleConfiguration: (id, configuration) => check(ops.updateModuleConfiguration(get().arrangement, id, configuration)),
     selectModule: (id) => {
       if (id !== null && !get().arrangement.modules.some((m) => m.id === id)) return;
       if (id === null) {
@@ -432,7 +497,14 @@ export const useArrangementStore = create<ArrangementState>()((set, get) => {
     },
     requestView: (kind) => set({ viewRequest: { kind, seq: (get().viewRequest?.seq ?? 0) + 1 } }),
     replaceArrangement: (arrangement) =>
-      set({ arrangement, selectedModuleId: null, selectedOpeningId: null, dockingProposal: null, contextMenu: null }),
+      set({
+        arrangement,
+        selectedModuleId: null,
+        selectedOpeningId: null,
+        dockingProposal: null,
+        contextMenu: null,
+        ...outsideRoomRecovery(arrangement),
+      }),
     importJson: (json) => {
       const result = importArrangementJson(json);
       if (!result.ok) return { ok: false, issues: result.issues };
@@ -475,7 +547,10 @@ export const useArrangementStore = create<ArrangementState>()((set, get) => {
       } catch {
         restored = null;
       }
-      set({ hydrated: true, ...(restored ?? { workspaceId: newWorkspaceId(), workspaceOrigin: "new", baselineKey: INITIAL_KEY }) });
+      set({
+        hydrated: true,
+        ...(restored ? { ...restored, ...outsideRoomRecovery(restored.arrangement as Arrangement) } : { workspaceId: newWorkspaceId(), workspaceOrigin: "new", baselineKey: INITIAL_KEY }),
+      });
     },
     isDirty: () => arrangementKey(get().arrangement) !== get().baselineKey,
     markClean: () => set({ baselineKey: arrangementKey(get().arrangement) }),
@@ -498,6 +573,7 @@ export const useArrangementStore = create<ArrangementState>()((set, get) => {
         workspaceOrigin: origin,
         baselineKey: arrangementKey(arrangement),
         ...(options?.showWallLabels !== undefined ? { showWallLabels: options.showWallLabels } : {}),
+        ...outsideRoomRecovery(arrangement),
       });
     },
   };

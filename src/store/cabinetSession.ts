@@ -46,6 +46,20 @@ export function bindCabinetSession(
     }
   };
 
+  // A cabinet edit is committed only if the arrangement accepts it (the cabinet stays inside the room):
+  // the rejection then shows at the edited field and both stores keep the last valid configuration.
+  configuratorStore.getState().setConfigurationGuard((candidate) => {
+    if (boundId === null) return [];
+    const verdict = arrangementStore.getState().checkModuleConfiguration(boundId, candidate);
+    if (verdict.ok || !verdict.issues.some((i) => i.code === "outside_room")) return [];
+    return [
+      {
+        field: "placement",
+        code: "outside_room",
+        message: "Szafka wyszłaby poza pomieszczenie — zmiana nie została zastosowana. Odsuń szafkę od ściany albo wybierz mniejszy wymiar.",
+      },
+    ];
+  });
   const unsubscribeArrangement = arrangementStore.subscribe(load);
   const unsubscribeCabinet = configuratorStore.subscribe((state, previous) => {
     if (boundId === null || state.configuration === previous.configuration) return;
@@ -56,6 +70,7 @@ export function bindCabinetSession(
   });
   load();
   return () => {
+    configuratorStore.getState().setConfigurationGuard(null);
     unsubscribeArrangement();
     unsubscribeCabinet();
   };
